@@ -1,0 +1,7 @@
+fastapi[standard]
+web3
+python-dotenv
+httpx
+reportlab
+cryptography
+pytest
