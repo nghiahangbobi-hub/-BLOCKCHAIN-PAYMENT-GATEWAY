@@ -1,8 +1,10 @@
 """Read and verify a payment using a trusted deployment and its supplied ABI."""
 
+import json
 import os
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from hexbytes import HexBytes
 from web3 import Web3
@@ -11,8 +13,41 @@ from web3.exceptions import BlockNotFound, TransactionNotFound, Web3Exception
 from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
 
 
+HISTORICAL_FIELDS = {
+    'merchant': 'address',
+    'customer': 'address',
+    'original_base_units': r'uint[0-9]*',
+    'discount_base_units': r'uint[0-9]*',
+    'paid_base_units': r'uint[0-9]*',
+}
+
+
 class NoMatchingPayment(Exception):
     pass
+
+
+class InvalidPaymentHistory(Exception):
+    pass
+
+
+def load_history_mapping(event):
+    setting = os.getenv('PAYMENT_EVENT_HISTORY_FIELDS')
+    if not setting:
+        return None
+
+    mapping = json.loads(setting)
+    if (
+        not isinstance(mapping, dict)
+        or mapping.keys() != HISTORICAL_FIELDS.keys()
+        or any(not isinstance(value, str) for value in mapping.values())
+        or len(set(mapping.values())) != len(mapping)
+    ):
+        raise ValueError('Invalid historical payment field mapping')
+    event_types = {field['name']: field['type'] for field in event.abi['inputs']}
+    for field, pattern in HISTORICAL_FIELDS.items():
+        if not re.fullmatch(pattern, event_types.get(mapping[field], '')):
+            raise ValueError(f'Incompatible event field for {field}')
+    return mapping
 
 
 @dataclass(frozen=True)
@@ -22,6 +57,7 @@ class PaymentVerifier:
     chain_id: int
     event: object
     invoice_field: str
+    historical_fields: dict | None = None
 
     @classmethod
     def from_config(cls):
@@ -41,11 +77,11 @@ class PaymentVerifier:
                 raise ValueError('Unsupported invoice identifier type')
             if field['indexed'] and field_type in {'string', 'bytes'}:
                 raise ValueError('Indexed dynamic invoice ID cannot be recovered from an event')
-            return cls(web3, contract.address, CHAIN_ID, event, invoice_field)
+            return cls(web3, contract.address, CHAIN_ID, event, invoice_field, load_history_mapping(event))
         except (ValueError, KeyError, TypeError, StopIteration, Web3Exception) as error:
             raise PaymentConfigurationError('Invalid payment deployment or event configuration') from error
 
-    def verify(self, tx_hash, invoice_id):
+    def verify(self, tx_hash, invoice_id, *, include_history=False):
         self.check_network()
         try:
             receipt = self.web3.eth.get_transaction_receipt(tx_hash)
@@ -82,14 +118,39 @@ class PaymentVerifier:
         if len(matches) != 1:
             raise NoMatchingPayment('Expected exactly one matching InvoicePaid event')
 
-        return {
+        proof = {
             'status': 'verified',
             'chain_id': self.chain_id,
             'gateway_address': self.gateway,
             'invoice_id': invoice_id,
             'tx_hash': Web3.to_hex(receipt.transactionHash),
             'block_number': receipt.blockNumber,
+            'block_hash': Web3.to_hex(receipt.blockHash),
             'log_index': matches[0].logIndex,
+        }
+        if include_history and self.historical_fields is not None:
+            proof['historical_payment'] = self.read_history(matches[0], block.timestamp)
+        return proof
+
+    def read_history(self, decoded, timestamp):
+        values = {field: decoded.args[name] for field, name in self.historical_fields.items()}
+        original = values['original_base_units']
+        discount = values['discount_base_units']
+        paid = values['paid_base_units']
+        if (
+            paid <= 0
+            or original - discount != paid
+            or int(values['merchant'], 16) == 0
+            or int(values['customer'], 16) == 0
+        ):
+            raise InvalidPaymentHistory('Inconsistent historical payment in verified event')
+        return {
+            'merchant': values['merchant'],
+            'customer': values['customer'],
+            'original_base_units': str(original),
+            'discount_base_units': str(discount),
+            'paid_base_units': str(paid),
+            'paid_at': datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
         }
 
     def scan(self, from_block, to_block):
@@ -99,7 +160,7 @@ class PaymentVerifier:
         self.check_network()
         for log in self.event.get_logs(from_block=from_block, to_block=to_block):
             try:
-                proof = self.verify(Web3.to_hex(log.transactionHash), self.invoice_id(log))
+                proof = self.verify(Web3.to_hex(log.transactionHash), self.invoice_id(log), include_history=True)
             except NoMatchingPayment:
                 continue
             if proof['status'] == 'verified':

@@ -144,3 +144,42 @@ Effort, lịch triển khai, người nhận từng task và đường dẫn mod
 | BPG-36 → BPG-18, EPIC-03 | Draft/items trước ký, refs/hash/attempt bền, refresh không resend bốn thao tác; G1/G2/G3/G4 xuyên suốt, G5 hồi quy | ABI lookup, schema/draft/index, polling/timeout/confirmation TBD; mất hash trước lưu không hứa chắc phục hồi |
 
 Các ticket trên **To Do khi đọc nguồn**, chưa triển khai/nghiệm thu. Không tạo ticket mới, đổi status hoặc assignee. BPG-32 tiếp tục phụ trách môi trường DB/secret cùng EPIC-03/04; không tạo task setup trùng. BPG-25 AC02 và BPG-26 flow demo discount cần cập nhật fixtures/điều kiện hạng trước nghiệm thu ba mức; NFT thưởng >100 và NFT mới chỉ dùng invoice tiếp theo giữ nguyên. 15%/20% là mở rộng người dùng chọn, chưa có bằng chứng giảng viên chấp thuận rubric; test/demo phải ghi rõ giới hạn đó.
+
+
+## 10. Kế hoạch backend sau phân công ngày 03/12/2026
+
+Giao diện do thành viên khác phụ trách. Nhánh `codex/bpg-backend` xuất phát từ `EPIC-3-preparation` và đưa sang các thay đổi backend của nhánh thử nghiệm trước đó. Các hợp đồng tích hợp dưới đây phục vụ bàn giao cho người làm giao diện và EPIC-04.
+
+| Ưu tiên | Ticket và phần việc | Điều kiện bàn giao |
+|---|---|---|
+| 1 | **BPG-17/33** — giữ API đọc hóa đơn/xác minh, lưu bằng chứng đã xác minh trên PostgreSQL, chống trùng bằng invoice identity và event identity | Replay và ghi đồng thời lưu một bản. Khi khóa trùng nhưng dữ liệu khác, dừng batch để kiểm tra. Schema này giới hạn ở bằng chứng thanh toán |
+| 2 | **BPG-17/33**, phối hợp **BPG-5/11–14** — gắn ABI thực và các trường giá lịch sử trong InvoicePaid | Nhận ABI, địa chỉ, block triển khai và thông số token. Nếu event thiếu trường, EPIC-01 chỉ nguồn đọc lịch sử có thể gắn với khoản thanh toán |
+| 3 | **BPG-34/20** — chuyển dữ liệu đã xác minh và nhận ACK biên lai chính thức | Cần chốt luồng nội bộ và format ACK (invoice reference, Receipt ID, CID) với EPIC-04. EPIC-04 làm PDF, AES, IPFS và mapping canonical |
+| 4 | **BPG-33/36** — bổ sung draft, index Merchant và attempt bền trước/sau ký | Gắn với contract và giao diện của nhóm sau khi bàn giao đầu vào, xác thực và lookup cho create/approve/pay/withdraw |
+| 5 | **BPG-23–26** — chạy luồng Sepolia và gom minh chứng | Dùng hash, trạng thái, kết quả NFT/biên lai và ca lỗi cho báo cáo/demo |
+
+Mốc Sprint 1 đã đọc trực tiếp ngày 02/12: phát triển đến 06/12, tích hợp và kiểm thử 05–10/12, báo cáo/slide 05–12/12, tổng duyệt và sửa lỗi 11–14/12, nộp 15/12/2026. [Backlog BPG](https://10a1tranhongphuc2021.atlassian.net/jira/software/projects/BPG/boards/1/backlog)
+
+### Bàn giao API cho thành viên làm giao diện
+
+- `GET /health` để kiểm tra tiến trình FastAPI.
+- `GET /invoices?invoice_id=…` đọc getter cấu hình theo ABI. Trả mã hóa đơn, Gateway, ví Merchant, giá gốc dưới dạng `amount_base_units` và `decimals`, cùng `status` là `unpaid`, `paid` hoặc `withdrawn`. `order_id` có nếu getter đã bàn giao field đó. Merchant zero trả 404. Revert từ getter chưa được phân loại 404 khi chưa có selector chính thức.
+- `GET /payments/verify?invoice_id=…&tx_hash=…` trả `verified` cùng vị trí sự kiện hoặc `unconfirmed` nếu receipt hiện hành chưa có. Sai invoice, sai Gateway, revert hoặc hash không hợp lệ trả 422. RPC/cấu hình không sẵn sàng trả 503 và timeout trả 504. Trạng thái API xác minh tách khỏi invoice status và Receipt readiness.
+- Các biến getter trong `backend/.env.example` chỉ nhận giá trị theo bản bàn giao. API đọc công khai hiện qua backend. Checkout trực tiếp và ký MetaMask do bên giao diện nối với ABI thực.
+
+### Vận hành listener và PostgreSQL
+
+Trong `backend`, cài `requirements.txt` và điền cấu hình trong bản sao `.env` riêng. Chạy:
+
+```powershell
+python -m app.payment_store
+python -m app.watch_payments --from-block DEPLOYMENT_BLOCK
+```
+
+Thay `DEPLOYMENT_BLOCK` bằng số block thật. Lệnh đầu tạo bảng `bpg_verified_payments` từ migration. Lệnh thứ hai ghi từng batch vào PostgreSQL với `PAYMENT_DATABASE_URL`. Dùng `--observe-only` khi muốn in kết quả để kiểm tra kết nối và ABI mà không ghi DB. Listener giữ mốc quét trong RAM. Khi chạy lại từ cùng block, khóa PostgreSQL chống trùng kể cả khi nhiều tiến trình chạy. Stdout là log của lần ghi mới. DB mới là nơi tra bằng chứng bền. Nếu tiến trình dừng giữa commit và log, dữ liệu vẫn nằm trong DB.
+
+Nếu event có đủ dữ liệu lịch sử, `PAYMENT_EVENT_HISTORY_FIELDS` là JSON ánh xạ `merchant`, `customer`, `original_base_units`, `discount_base_units`, `paid_base_units` sang tên field trong ABI. Listener kiểm tra số gốc trừ chiết khấu bằng số thực trả và lưu thời gian từ block. Tổng, giảm và thực trả giữ nguyên đơn vị nhỏ nhất dưới dạng chuỗi. Để trống mapping nếu event chưa cung cấp đủ. Có thể chạy lại cùng block sau khi có mapping để bổ sung payment history vào bản ghi cũ. Bản ghi này phục vụ bàn giao nội bộ và hiện chưa tạo biên lai.
+
+Chạy `python -m pytest -q` trong `backend`. Để chạy thêm integration test PostgreSQL, đặt `BPG_TEST_DATABASE_URL` trỏ tới DB test có quyền tạo schema. Bộ test dùng schema riêng tự tạo cho từng ca.
+
+Đã chạy 20 ca backend ngày 03/12/2026. Bốn ca tích hợp dùng PostgreSQL cục bộ và xác minh replay, ghi đồng thời, rollback khi mâu thuẫn và bổ sung lịch sử vào bản ghi cũ. Một lượt kiểm tra bổ sung xác minh InvoicePaid từ EVM cục bộ qua listener rồi ghi vào PostgreSQL, sau đó đọc lại sự kiện mà chỉ còn một bản ghi. Chạy thực tế trên Sepolia và kết nối module biên lai vẫn cần bộ bàn giao.

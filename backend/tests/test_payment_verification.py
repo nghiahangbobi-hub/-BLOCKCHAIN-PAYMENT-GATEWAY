@@ -8,7 +8,7 @@ from web3.datastructures import AttributeDict
 from web3.exceptions import BlockNotFound, TransactionNotFound
 
 from app.main import app, payment_verifier
-from app.payment_verification import NoMatchingPayment, PaymentConfigurationError, PaymentVerifier
+from app.payment_verification import InvalidPaymentHistory, NoMatchingPayment, PaymentConfigurationError, PaymentVerifier
 
 
 GATEWAY = Web3.to_checksum_address('0x' + '11' * 20)
@@ -58,6 +58,7 @@ def test_verified_log_and_repeated_read_have_the_same_identity(deployment):
         'invoice_id': '7',
         'tx_hash': TX,
         'block_number': 17,
+        'block_hash': Web3.to_hex(BLOCK),
         'log_index': 0,
     }
     assert verifier.verify(TX, '7') == proof
@@ -124,3 +125,47 @@ def test_route_reports_verification_rejection_and_invalid_hash(deployment):
             assert invalid_hash.status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+def test_historical_amounts_are_exact_and_read_only_when_requested(deployment):
+    verifier, receipt = deployment
+    history_fields = {
+        'merchant': 'seller', 'customer': 'payer', 'original_base_units': 'gross',
+        'discount_base_units': 'discount', 'paid_base_units': 'net',
+    }
+    abi = [{
+        **ABI[0],
+        'inputs': ABI[0]['inputs'] + [
+            {'name': name, 'type': abi_type, 'indexed': False}
+            for name, abi_type in zip(history_fields.values(), ['address', 'address', 'uint256', 'uint256', 'uint256'])
+        ],
+    }]
+    w3 = Web3()
+    event = w3.eth.contract(address=GATEWAY, abi=abi).events.InvoicePaid()
+    log = receipt['logs'][0]
+    log['topics'][0] = HexBytes(event.topic)
+    gross = 900719925474099301
+
+    def encode_amounts(paid):
+        return HexBytes(w3.codec.encode(
+            ['address', 'address', 'uint256', 'uint256', 'uint256'],
+            [GATEWAY, OTHER, gross, 301, paid],
+        ))
+
+    log['data'] = encode_amounts(gross - 301)
+    verifier.web3.eth.get_block.return_value = AttributeDict({'hash': BLOCK, 'timestamp': 0})
+    with_history = PaymentVerifier(verifier.web3, GATEWAY, CHAIN_ID, event, 'invoiceId', history_fields)
+    assert 'historical_payment' not in with_history.verify(TX, '7')
+    assert with_history.verify(TX, '7', include_history=True)['historical_payment'] == {
+        'merchant': GATEWAY,
+        'customer': OTHER,
+        'original_base_units': str(gross),
+        'discount_base_units': '301',
+        'paid_base_units': str(gross - 301),
+        'paid_at': '1970-01-01T00:00:00+00:00',
+    }
+
+    log['data'] = encode_amounts(gross)
+    assert with_history.verify(TX, '7')['status'] == 'verified'
+    with pytest.raises(InvalidPaymentHistory):
+        with_history.verify(TX, '7', include_history=True)
