@@ -34,6 +34,7 @@ class InvoiceReader:
     fields: dict
     statuses: dict
     decimals: int
+    chain_id: int = CHAIN_ID
 
     @classmethod
     def from_config(cls):
@@ -94,7 +95,7 @@ class InvoiceReader:
         if not self.web3.is_encodable(id_type, value):
             raise InvalidInvoiceId('Invoice ID is out of range for the configured getter')
 
-        require_chain(self.web3, CHAIN_ID)
+        require_chain(self.web3, self.chain_id)
         result = self.getter(value).call()
         merchant = result[self.fields['merchant']]
         if int(merchant, 16) == 0:
@@ -105,7 +106,7 @@ class InvoiceReader:
             raise InvalidInvoiceData('Invalid amount or unmapped invoice status')
 
         invoice = {
-            'chain_id': CHAIN_ID,
+            'chain_id': self.chain_id,
             'gateway_address': self.getter.address,
             'invoice_id': invoice_id,
             'merchant': merchant,
