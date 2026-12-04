@@ -140,6 +140,8 @@ Từ điển trên là ngữ nghĩa/types đã biết; không tự điền uint2
 
 ## 9. PostgreSQL, canonical Receipt và handoff/recovery
 
+Chi tiết đặc tả BPG-33 tại [Data Contract](data-contract.md): entities, field/type/nullability, index, transaction và recovery. Schema/cơ chế mới trong tài liệu đó là **Proposed**, chờ nhóm review; không thay wire contract hoặc ownership Accepted dưới đây.
+
 **Accepted — BPG-17/20/33/34:** EPIC-03 giữ index invoice/Merchant, payment/Event/attempt và tiến độ bàn giao trong PostgreSQL; EPIC-04 sở hữu tài liệu/canonical Receipt/CID mapping bền. Canonical Receipt có identity invoice đầy đủ, unique/not-null và thao tác nguyên tử/khóa bảo vệ khi đua; không chỉ if-exists RAM. Tên bảng/field, transaction/locking/lease và version/hosting DB TBD, không viết schema migration trong tài liệu này.
 
 1. EPIC-03 nhận receipt/InvoicePaid, kiểm thành công, chain/gateway/log address/invoice, đọc historical fields và lưu bằng chứng/attempt/tiến độ.

@@ -144,3 +144,122 @@ Effort, lịch triển khai, người nhận từng task và đường dẫn mod
 | BPG-36 → BPG-18, EPIC-03 | Draft/items trước ký, refs/hash/attempt bền, refresh không resend bốn thao tác; G1/G2/G3/G4 xuyên suốt, G5 hồi quy | ABI lookup, schema/draft/index, polling/timeout/confirmation TBD; mất hash trước lưu không hứa chắc phục hồi |
 
 Các ticket trên **To Do khi đọc nguồn**, chưa triển khai/nghiệm thu. Không tạo ticket mới, đổi status hoặc assignee. BPG-32 tiếp tục phụ trách môi trường DB/secret cùng EPIC-03/04; không tạo task setup trùng. BPG-25 AC02 và BPG-26 flow demo discount cần cập nhật fixtures/điều kiện hạng trước nghiệm thu ba mức; NFT thưởng >100 và NFT mới chỉ dùng invoice tiếp theo giữ nguyên. 15%/20% là mở rộng người dùng chọn, chưa có bằng chứng giảng viên chấp thuận rubric; test/demo phải ghi rõ giới hạn đó.
+
+## 10. Tiến độ code BPG-17 — reader core, 2026-12-01
+
+Đã đọc lại mô tả và hết 2 comment BPG-17 qua Atlassian; nguồn cập nhật
+2026-12-01T00:01:37.150+0700 vẫn để ABI/getter, endpoint/schema và các chi tiết
+PostgreSQL/handoff TBD. Repo chỉ có Counter, không có PaymentGateway ABI/address
+bàn giao. Lần thực hiện này được người dùng cho phép code, không thay Jira/status.
+
+**Code-observed / local-tested:** `backend/app/config.py` nhận Gateway/ABI/RPC và
+timeout tường minh; `services/web3_client.py` tạo HTTP client read-only với lỗi
+được làm sạch; `services/invoice_reader.py` kiểm Gateway tin cậy/chain/contract
+code, pin block cho adapter và trả invoice snapshot có identity/block context.
+Không mặc định getter/status encoding/decimals, không gửi giao dịch hoặc tự tạo
+payment/Receipt. Kiểu nội bộ không là JSON schema được duyệt.
+
+**Validation:** 30 test local đạt, dùng Web3.py thật và RPC/ABI fixture tổng hợp;
+không gọi Sepolia. Bao gồm đủ ba invoice status theo fixture, Gateway/chain sai,
+adapter thiếu, dữ liệu sai, timeout/RPC/revert, not-found có bằng chứng adapter,
+scope nhiều Gateway và `/health` giữ nguyên. Chạy pytest từ backend với Python
+runtime 3.12.14 và dependencies sẵn có trong `.venv` (Web3.py 8.0.0, pytest 9.2.0,
+FastAPI 0.165.0); đây là phiên bản quan sát khi chạy, không quyết định version nhóm.
+Python executable gốc của `.venv` bị thiếu; dùng runtime 3.12 có sẵn cùng đường dẫn
+site-packages để kiểm thử, không sửa `.venv`, cài package hoặc khẳng định setup
+chuẩn BPG-32 đã đạt.
+
+**Chưa hoàn tất:** không có adapter PaymentGateway chính thức, public Payment API
+route/schema, listener InvoicePaid, payment verifier, PostgreSQL attempt/idempotency
+hoặc handoff Receipt. Không tạo endpoint/ABI giả hoặc persistence bằng RAM để
+đóng AC. BPG-17 AC01 chưa có nghiệm thu API/Sepolia; AC02–04 chưa được xác minh.
+Đầu vào tiếp theo: EPIC-01 bàn giao ABI/read/not-found/status mapping và deployment;
+EPIC-01/02 bàn giao ID/units; EPIC-03/nhóm chốt public fields/types/routes/envelope;
+BPG-33 + EPIC-04 chốt DB/schema/locking/handoff trước listener/idempotency.
+Tham chiếu cách nối reader tại [backend README](../../backend/README.md).
+
+## 11. Tiến độ code BPG-15 — draft không giao diện, 2026-12-03
+
+Phạm vi được người dùng cho phép: quản lý Order ID/items; tính tổng MyUSD và kiểm
+đầu vào hai chữ số; sửa draft trước gửi và unit test. Đọc lại mô tả Jira BPG-2 và
+BPG-15, cập nhật nguồn lần lượt 2026-11-30T23:59:52.653+0700 và
+2026-11-30T23:59:54.542+0700: BPG-15 AC01 yêu cầu tổng khớp tiền/hai chữ số;
+BPG-2 AC01 yêu cầu số tiền >0; quyết định P1/P2-P5 giữ draft/snapshot trước ký và
+không dùng form sửa sau gửi để đổi giao dịch cũ. Không sửa snapshot nguồn/Jira.
+
+**Code-observed / local-tested:** `backend/app/services/invoice_draft.py` có
+draft/items bất biến, thêm/sửa/xóa item và thay Order ID bằng draft mới, tính tổng
+chính xác, không dùng float hoặc round tiền đầu vào. Chụp snapshot kiểm Order ID
+được cung cấp, tổng >0 và bằng số tiền invoice; snapshot cũ không đổi khi draft
+được sửa. Không áp length/charset/normalization Order ID hoặc min/max tiền đang hoãn.
+
+**Validation:** 30 test draft mới đạt; chạy cùng 30 test reader BPG-17 trước đó
+cho kết quả 60 passed, pytest local với runtime 3.12.14 và dependencies sẵn có như
+§10, không cài package/call RPC/gửi giao dịch. Test gồm thêm/sửa/xóa, tổng lệch,
+quá precision, zero/negative tổng invoice, số học lớn/Decimal context thấp và
+snapshot bất biến. Quantity phân số trong fixture chỉ kiểm exact arithmetic,
+không phải quyết định business quantity policy hoặc minh chứng chain.
+
+**TBD / chưa triển khai:** policy quantity/dấu/precision, kiểm Order ID trùng theo
+Merchant on-chain, schema lưu draft PostgreSQL/R snapshot/durable recovery,
+gateway/wallet/UI/API/create/link/QR/withdraw. Draft snapshot không là invoice
+on-chain hoặc chứng nhận sẵn sàng ký; flow thật phải kiểm policy/identity/quyền,
+đối soát Order ID và lưu bền trước ký theo interface được bàn giao. BPG-15 AC01
+mới kiểm phần logic offline; chưa nghiệm thu giao diện/on-chain AC01–04.
+Hướng dẫn sử dụng tại [backend README](../../backend/README.md#bpg-15--logic-draft-không-giao-diện).
+
+## 12. Đặc tả BPG-33 — chờ review, 2026-12-04
+
+Đã viết [Data Contract](architecture/data-contract.md) sau khi đọc mô tả và toàn bộ
+comment BPG-15/17/20/33/34/36. Tài liệu gồm index Merchant/invoice, snapshot,
+operation attempt, Event, verified payment và handoff progress; giữ canonical
+Receipt/CID thuộc EPIC-04. Phân biệt invariant Accepted với schema/type/index và
+transaction/locking Proposed; chưa chốt schema hoặc thay đổi trạng thái Jira.
+
+**Bước tiếp theo:** review DATA-Q-01–07 trong đặc tả: EPIC-03 chốt schema/phục hồi,
+EPIC-01/02 bàn giao ABI/identity/units/historical fields, EPIC-04 thống nhất
+canonical boundary và ACK/lookup contract. Chỉ triển khai phần có đủ interface và
+quyết định được duyệt; không dùng schema đề xuất để tự đóng Q-10 hoặc AC04.
+
+Các tình huống concurrency, mất ACK, crash/restart, sai identity, refresh và
+historical snapshot tại Data Contract §9 là **kịch bản kiểm chứng dự kiến**,
+không phải kết quả test. Lượt này chỉ đặc tả và kiểm tính nhất quán tài liệu;
+không code, migration, cài dependency, chạy test code hoặc thiết lập PostgreSQL.
+
+## 13. Logic refresh BPG-18/36 — offline core, 2026-12-04
+
+Theo yêu cầu tiếp theo của người dùng, tạm để PostgreSQL/schema và triển khai
+logic độc lập tại `backend/app/services/refresh_policy.py`. Hàm thuần tách invoice
+status/attempt status, lập kế hoạch đọc khi có reference/hash, khóa resend cho
+Pending/Unknown hoặc hành động đã hoàn tất. Không tự gửi bốn thao tác, không suy
+Paid từ approve/success, không dùng attempt lỗi ghi đè invoice Paid/Withdrawn.
+Nguồn: BPG-18 AC01/03/04, BPG-36; Workflow §6 và Integration §8.
+
+Đây là guard nội bộ, chưa nối refresh thực tế. Caller phải cung cấp dữ liệu cùng
+identity đã đối chiếu; không có quyền gửi chỉ vì guard không chặn. Schema/DB,
+lookup/ABI, polling, UI/API và durable recovery vẫn chưa triển khai; không đóng
+AC hoặc BPG-36. Không triển khai canonical Receipt/auth của EPIC-04.
+
+**Validation local:** 42 case mới, toàn backend **102 passed** với runtime Python
+và dependencies sẵn có theo §10. Không gọi RPC/Sepolia, cài package, migration
+hoặc gửi giao dịch. Chỉ chứng minh logic trên fixture, chưa kiểm DB/concurrency,
+wallet/refresh trình duyệt hoặc integration thật. Cách dùng/giới hạn ở
+[backend README](../../backend/README.md#bpg-1836--logic-refresh-không-phụ-thuộc-database).
+
+## 14. BPG-16 — checkout preflight core, 2026-12-04
+
+Chuyển sang phần G3 độc lập DB/ABI theo yêu cầu người dùng: hàm thuần
+`frontend/src/services/checkoutPolicy.js` kiểm invoice tồn tại/Unpaid, kết nối
+ví/mạng, trạng thái attempt, balance và allowance so với quote từ contract.
+Thiếu allowance gợi ý approve; đủ thì chỉ preflight-ready, không tự gửi pay.
+Không tự tính discount, VIP tier, R hoặc decimals. Caller phải đối chiếu identity
+và đọc lại quote/allowance sau approve; hàm không đảm nhiệm RPC hoặc freshness.
+Truy vết BPG-16 AC02/04, Workflow §3 và Integration §8; chưa đóng bất kỳ AC.
+
+**Validation:** 9 test local đạt; `npm run lint` và `npm run build` đạt (build
+scaffold, chưa chứng minh module được nối vào UI). Dùng Node built-in runner, không thêm framework hoặc
+dependency. Kiểm invoice không hợp lệ, ví/mạng, Pending/Unknown, balance,
+allowance, quote thay đổi, raw integer lớn và không đổi invoice status. UI,
+MetaMask, direct chain read, API verify, hash/persistence và flow approve/pay thật
+vẫn chưa nối; ABI/units/deployment/DB còn chặn các phần đó. Hướng dẫn và giới hạn
+tại [frontend README](../../frontend/README.md#epic-03--bpg-16-checkout-policy).
