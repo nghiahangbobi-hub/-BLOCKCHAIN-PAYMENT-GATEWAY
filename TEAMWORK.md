@@ -102,4 +102,4 @@ Demo ngày 05/12 dùng 2 decimals: giá gốc 120.00, giảm 12.00, thực trả
 
 ## Khi gửi thay đổi
 
-Tạo nhánh từ code nhóm đã thống nhất, ghi Jira ID trong commit/PR, nêu endpoint hoặc schema thay đổi và kết quả test. Gửi kèm version manifest và ví dụ request khi sửa interface. Review migration trước khi áp vào DB chung. Giữ credentials, private key và file .env ở máy chạy.
+Theo yêu cầu hiện tại, chỉ làm việc và push lên codex/bpg-backend, không tự tạo nhánh phụ. Ghi Jira ID trong commit/PR, nêu endpoint hoặc schema thay đổi và kết quả test. Gửi kèm version manifest và ví dụ request khi sửa interface. Review migration trước khi áp vào DB chung. Giữ credentials, private key và file .env ở máy chạy.
