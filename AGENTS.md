@@ -2,6 +2,8 @@
 
 ## Phạm vi hiện tại của người dùng: EPIC-01
 
+Theo yêu cầu người dùng, chỉ làm việc và push lên codex/bpg-backend. Không tự tạo/push nhánh phụ cho các phần triển khai tiếp theo. Nhánh codex/bpg-epic01-core đã được ghép đầy đủ và không còn dùng.
+
 Người dùng phụ trách EPIC-01 Smart Contract & Payment Core, BPG-2 đến BPG-5. Đã cho phép đưa lõi hóa đơn vào codex/bpg-backend. Các mục EPIC-03 bên dưới là hướng dẫn phần backend đã có, không đổi ownership của người dùng sang EPIC-03. Không mở rộng sang giao diện.
 
 Đọc contracts/EPIC01.md và contracts/AGENTS.md trước khi sửa contract. Giữ rõ InvoiceRegistry tạo/đọc, PaymentGatewayCore abstract và test harness. Không triển khai harness làm Gateway thật. Chuyển token, quote/expectedPaidRaw, mint và reentrancy cần tích hợp/test với interface EPIC-02. Kết quả local không chứng minh nghiệm thu Sepolia.

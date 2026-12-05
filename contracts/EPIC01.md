@@ -1,6 +1,6 @@
 # EPIC-01 — Lõi hóa đơn có thể làm độc lập
 
-Phần này đã được ghép vào nhánh dùng chung codex/bpg-backend từ nhánh triển khai codex/bpg-epic01-core (xuất phát từ main). Phục vụ BPG-2 và chuẩn bị kiểm tra vòng đời/quyền cho BPG-3/4. Chạy được mà chưa cần MyUSD/NFT của EPIC-02.
+Phần này đã được ghép vào nhánh dùng chung codex/bpg-backend. Nhánh triển khai cũ codex/bpg-epic01-core đã hoàn thành vai trò và không còn dùng; từ đây chỉ làm việc/push trên codex/bpg-backend. Phục vụ BPG-2 và chuẩn bị kiểm tra vòng đời/quyền cho BPG-3/4. Chạy được mà chưa cần MyUSD/NFT của EPIC-02.
 
 ## Đã có
 
