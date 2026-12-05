@@ -162,6 +162,10 @@ def test_historical_amounts_are_exact_and_read_only_when_requested(deployment):
         'original_base_units': str(gross),
         'discount_base_units': '301',
         'paid_base_units': str(gross - 301),
+        'decimals': 2,
+        'original_amount': '9007199254740993.01',
+        'discount_amount': '3.01',
+        'paid_amount': '9007199254740990.00',
         'paid_at': '1970-01-01T00:00:00+00:00',
     }
 
@@ -169,3 +173,17 @@ def test_historical_amounts_are_exact_and_read_only_when_requested(deployment):
     assert with_history.verify(TX, '7')['status'] == 'verified'
     with pytest.raises(InvalidPaymentHistory):
         with_history.verify(TX, '7', include_history=True)
+
+
+def test_listener_rejects_old_decimals_config(deployment, monkeypatch):
+    verifier, _ = deployment
+    contract = Web3().eth.contract(address=GATEWAY, abi=ABI)
+    monkeypatch.setattr('app.payment_verification.load_gateway', lambda: (verifier.web3, contract))
+    monkeypatch.setenv('MYUSD_DECIMALS', '6')
+    monkeypatch.setenv('PAYMENT_EVENT_SIGNATURE', 'InvoicePaid(uint256)')
+    monkeypatch.setenv('PAYMENT_EVENT_INVOICE_FIELD', 'invoiceId')
+    with pytest.raises(PaymentConfigurationError):
+        PaymentVerifier.from_config()
+    monkeypatch.setenv('MYUSD_DECIMALS', '2')
+    monkeypatch.delenv('PAYMENT_EVENT_HISTORY_FIELDS', raising=False)
+    assert PaymentVerifier.from_config().gateway == GATEWAY

@@ -9,6 +9,7 @@ from web3 import Web3
 from web3.exceptions import Web3Exception
 
 from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
+from .money import MYUSD_DECIMALS, myusd_amount
 
 
 class InvalidInvoiceId(Exception):
@@ -74,7 +75,7 @@ class InvoiceReader:
                 or len(statuses) != len(STATUS_NAMES)
                 or set(statuses.values()) != STATUS_NAMES
                 or any(not re.fullmatch(r'0|[1-9][0-9]*', key) for key in statuses)
-                or not 0 <= decimals <= 255
+                or decimals != MYUSD_DECIMALS
             ):
                 raise ValueError('Invalid invoice status or token decimals')
             return cls(web3, getter, fields, statuses, decimals)
@@ -82,6 +83,8 @@ class InvoiceReader:
             raise PaymentConfigurationError('Invalid public invoice getter configuration') from error
 
     def read(self, invoice_id):
+        if self.decimals != MYUSD_DECIMALS:
+            raise PaymentConfigurationError('MyUSD must use two decimals')
         id_type = self.getter.abi['inputs'][0]['type']
         value = invoice_id
         if re.fullmatch(INVOICE_INTEGER_TYPES, id_type):
@@ -111,6 +114,7 @@ class InvoiceReader:
             'invoice_id': invoice_id,
             'merchant': merchant,
             'amount_base_units': str(amount),
+            'amount': myusd_amount(amount),
             'decimals': self.decimals,
             'status': status,
         }

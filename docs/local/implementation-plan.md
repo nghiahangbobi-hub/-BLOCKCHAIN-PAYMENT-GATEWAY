@@ -1,5 +1,7 @@
 # Implementation Plan — EPIC-03: Frontend DApp & Web3 Integration
 
+Cập nhật 05/12/2026: quyết định tiền/VIP mới ở [requirement.md](../../requirement.md), hướng dẫn tích hợp hiện hành ở [TEAMWORK.md](../../TEAMWORK.md). Các mục trước §11 lưu lịch sử, đọc phần khác biệt theo quyết định 04/12.
+
 | Thuộc tính | Giá trị |
 |---|---|
 | Document ID / phiên bản | P3-PLAN / 0.3 |
@@ -183,3 +185,16 @@ Nếu event có đủ dữ liệu lịch sử, `PAYMENT_EVENT_HISTORY_FIELDS` l�
 Chạy `python -m pytest -q` trong `backend`. Để chạy thêm integration test PostgreSQL, đặt `BPG_TEST_DATABASE_URL` trỏ tới DB test có quyền tạo schema. Bộ test dùng schema riêng tự tạo cho từng ca.
 
 Đã chạy 20 ca backend ngày 03/12/2026. Bốn ca tích hợp dùng PostgreSQL cục bộ và xác minh replay, ghi đồng thời, rollback khi mâu thuẫn và bổ sung lịch sử vào bản ghi cũ. Một lượt kiểm tra bổ sung xác minh InvoicePaid từ EVM cục bộ qua listener rồi ghi vào PostgreSQL, sau đó đọc lại sự kiện mà chỉ còn một bản ghi. Chạy thực tế trên Sepolia và kết nối module biên lai vẫn cần bộ bàn giao.
+
+
+## 11. Tiến độ backend ngày 05/12/2026
+
+Đã đối chiếu List, Board, Backlog, Timeline và mô tả BPG-31/6/1/7/8/17 trực tiếp trên Chrome. MyUSD 2 decimals và quy tắc tier/Soulbound đã chốt ở mức thiết kế. Manifest/version/ABI và snapshot chính thức vẫn cần EPIC-01/02 bàn giao.
+
+Đã thêm field amount decimal string cho API đọc invoice, snapshot tiền lịch sử có decimals và ba giá trị MyUSD dạng chuỗi. Field raw giữ cho đối chiếu. Cấu hình MYUSD_DECIMALS khác 2 báo lỗi rõ ở bước đọc cấu hình. Demo đã đổi 6 decimals sang 2.
+
+Migration 002 thêm payment_decimals và original_amount/discount_amount/paid_amount NUMERIC(78,2). Upgrade giữ dữ liệu cũ, các cột tiền còn NULL khi lịch sử chưa rõ đơn vị. Replay bổ sung cùng proof sau tái xác minh có thể điền số tiền, kiểm mâu thuẫn và giữ một bản ghi. Khởi tạo migration chạy trong transaction với advisory lock theo schema.
+
+Đã chạy 32 ca backend với PostgreSQL thật, gồm tiền vượt giới hạn chính xác JavaScript, uint256 tối đa, cấu hình sai decimals, upgrade bảng v1, bảo toàn dữ liệu cũ, replay/ghi đồng thời và rollback.
+
+Tài liệu bàn giao đã có requirement.md, TEAMWORK.md, .env.example và README demo. Kế hoạch tiếp theo là nhận manifest và ABI chính thức, ghép giá/quote và expectedPaidRaw với nhóm contract/frontend, sau đó chốt handoff PDF/IPFS. BPG-33 còn draft/index/attempt và BPG-34 còn phục hồi ACK biên lai. Nghiệm thu Sepolia và toàn bộ vòng đời payment/NFT/tài liệu vẫn chờ tích hợp.

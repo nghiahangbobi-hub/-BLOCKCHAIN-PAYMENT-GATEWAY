@@ -75,12 +75,18 @@ def test_reads_onchain_invoice_without_rounding(setup_reader, tuple_output):
     assert reader.read('7') == {
         'chain_id': CHAIN_ID, 'gateway_address': GATEWAY, 'invoice_id': '7',
         'merchant': MERCHANT, 'amount_base_units': '900719925474099301',
-        'decimals': 2, 'status': 'unpaid', 'order_id': 'ORDER-7',
+        'amount': '9007199254740993.01', 'decimals': 2, 'status': 'unpaid', 'order_id': 'ORDER-7',
     }
 
 
 def test_invalid_mapping_fails_before_rpc(setup_reader, monkeypatch):
     monkeypatch.setenv('INVOICE_GETTER_FIELDS', '{"merchant":1,"amount":0,"status":2}')
+    with pytest.raises(PaymentConfigurationError):
+        InvoiceReader.from_config()
+
+
+def test_old_six_decimal_config_requires_explicit_update(setup_reader, monkeypatch):
+    monkeypatch.setenv('MYUSD_DECIMALS', '6')
     with pytest.raises(PaymentConfigurationError):
         InvoiceReader.from_config()
 

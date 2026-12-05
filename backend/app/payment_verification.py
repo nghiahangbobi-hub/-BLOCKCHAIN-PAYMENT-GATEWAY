@@ -11,6 +11,7 @@ from web3 import Web3
 from web3.exceptions import BlockNotFound, TransactionNotFound, Web3Exception
 
 from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
+from .money import MYUSD_DECIMALS, myusd_amount
 
 
 HISTORICAL_FIELDS = {
@@ -63,6 +64,8 @@ class PaymentVerifier:
     def from_config(cls):
         web3, contract = load_gateway()
         try:
+            if int(os.environ['MYUSD_DECIMALS']) != MYUSD_DECIMALS:
+                raise ValueError('MyUSD must use two decimals')
             signature = os.environ['PAYMENT_EVENT_SIGNATURE']
             invoice_field = os.environ['PAYMENT_EVENT_INVOICE_FIELD']
             event = contract.get_event_by_signature(signature)()
@@ -150,6 +153,10 @@ class PaymentVerifier:
             'original_base_units': str(original),
             'discount_base_units': str(discount),
             'paid_base_units': str(paid),
+            'decimals': MYUSD_DECIMALS,
+            'original_amount': myusd_amount(original),
+            'discount_amount': myusd_amount(discount),
+            'paid_amount': myusd_amount(paid),
             'paid_at': datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
         }
 

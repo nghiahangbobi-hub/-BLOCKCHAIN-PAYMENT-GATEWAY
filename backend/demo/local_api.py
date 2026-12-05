@@ -93,7 +93,7 @@ def fixture_bytecode(w3, merchant, customer):
     jump('revert')
 
     invoice_data = w3.codec.encode(
-        ['address', 'uint256', 'uint8', 'string'], [merchant, 120000000, 0, 'DEMO-ORDER-7'],
+        ['address', 'uint256', 'uint8', 'string'], [merchant, 12000, 0, 'DEMO-ORDER-7'],
     )
     label('read')
     payload('invoice_data', invoice_data)
@@ -101,7 +101,7 @@ def fixture_bytecode(w3, merchant, customer):
     emit('61' + len(invoice_data).to_bytes(2, 'big').hex() + '6000f3')
 
     history_data = w3.codec.encode(
-        [field_type for _, field_type in FIELDS], [merchant, customer, 120000000, 12000000, 108000000],
+        [field_type for _, field_type in FIELDS], [merchant, customer, 12000, 1200, 10800],
     )
     label('pay')
     emit('60005415')
@@ -136,7 +136,7 @@ def prepare_demo(database_url=None):
     reader = InvoiceReader(
         w3, contract.get_function_by_signature('readInvoice(uint256)'),
         {'merchant': 0, 'amount': 1, 'status': 2, 'order_id': 3},
-        {'0': 'unpaid', '1': 'paid', '2': 'withdrawn'}, 6, w3.eth.chain_id,
+        {'0': 'unpaid', '1': 'paid', '2': 'withdrawn'}, 2, w3.eth.chain_id,
     )
     event = contract.events.InvoicePaid()
     verifier = PaymentVerifier(
@@ -155,10 +155,12 @@ def prepare_demo(database_url=None):
         verified = client.get('/payments/verify', params={'invoice_id': '7', 'tx_hash': tx_hash})
         wrong = client.get('/payments/verify', params={'invoice_id': '8', 'tx_hash': tx_hash})
         assert before['status'] == 'unpaid' and after['status'] == 'paid'
+        assert before['amount'] == after['amount'] == '120.00'
         assert receipt.status == 1 and verified.json()['status'] == 'verified'
         assert wrong.status_code == 422
 
     proof = verifier.verify(tx_hash, '7', include_history=True)
+    assert proof['historical_payment']['paid_amount'] == '108.00'
     evidence = {
         'environment': 'Local EthereumTester EVM fixture, no token transfer',
         'invoice_before': before, 'invoice_after': after,
@@ -176,8 +178,14 @@ def prepare_demo(database_url=None):
         first = store.record_batch([proof])
         repeated = PaymentStore(scoped_url).record_batch([proof])
         assert len(first) == 1 and len(repeated) == 0
+        with psycopg.connect(scoped_url) as conn:
+            original, discount, paid = conn.execute(
+                'SELECT original_amount, discount_amount, paid_amount FROM bpg_verified_payments'
+            ).fetchone()
+        assert tuple(map(str, (original, discount, paid))) == ('120.00', '12.00', '108.00')
         evidence['postgresql'] = {
             'schema': schema, 'first_insert_count': len(first), 'replayed_insert_count': len(repeated),
+            'original_amount': str(original), 'discount_amount': str(discount), 'paid_amount': str(paid),
         }
     return evidence
 
