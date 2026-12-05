@@ -2,6 +2,12 @@
   "name": "contracts",
   "version": "1.0.0",
   "type": "module",
+  "scripts": {
+    "build": "hardhat build",
+    "test": "hardhat test",
+    "typecheck": "tsc --noEmit",
+    "demo:invoice": "hardhat run scripts/demo-invoice.ts"
+  },
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.2",
     "@nomicfoundation/hardhat-ignition": "^3.1.10",

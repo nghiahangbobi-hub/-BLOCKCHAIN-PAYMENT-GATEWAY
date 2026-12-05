@@ -5,3 +5,4 @@ httpx
 reportlab
 cryptography
 pytest
+psycopg[binary]>=3.2,<4
