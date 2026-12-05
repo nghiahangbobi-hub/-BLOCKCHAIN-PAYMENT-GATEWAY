@@ -3,12 +3,14 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Document ID / loại | P3-FLOW / Luồng nghiệp vụ và tích hợp |
-| Version / trạng thái / ngày | 0.3 / Review; luồng Accepted, wire/ABI TBD / 2026-12-01 |
+| Version / trạng thái / ngày | 0.4 / Review; luồng D01–D07 Accepted, wire/ABI còn thiếu / 2026-12-04 |
 | Owner | Vai trò phân tích EPIC-03; cá nhân TBD |
-| Nguồn / upstream | [Jira source register](../business-rules.md#6-bảng-truy-vết-jira--quyết-định--tài-liệu), P1 lịch sử và [EPIC03-P2-P5], người chốt Trần Hồng Phúc |
+| Nguồn / upstream | [Jira source register hiện hành](../business-rules.md#9-baseline-d01d07-hiện-hành--04122026), D01–D07 của Trần Hồng Phúc; P1/P2-P5 giữ phần không bị thay thế |
 | Change log | 0.1: baseline; 0.2: tiền/identity, upload sau create, durable ACK/recovery, SIWE và refresh; 0.3: làm rõ VIP BPG-6/13/14 [EPIC03-P2-P5][VIP], không đổi luật mint hoặc tự chốt tier |
 
 Accepted/Proposed/TBD theo [business-rules](../business-rules.md). Luồng theo Jira hiện hành không chứng minh runtime. Identity/adapter/data/quyền/HTTP canonical tại [Integration Contracts §8–11](integration-contracts.md#8-identity-adapter-và-nguồn-field); tham số và transport chưa bàn giao vẫn TBD.
+
+0.4 đồng bộ baseline 04/12, nguồn/ưu tiên tại [Business Rules §9](../business-rules.md#9-baseline-d01d07-hiện-hành--04122026), integration mới tại §12 của Integration Contracts. Không tạo ABI/error code hoặc kết quả test mới.
 
 ## 1. Điều kiện và trạng thái
 
@@ -20,19 +22,19 @@ Storefront GTA/TFT chỉ giả lập màn hình/dữ liệu, không giao account
 
 ## 2. Merchant — Create Invoice
 
-1. Merchant kết nối MetaMask/chọn gateway cấu hình; nhập Order ID/items/quantity/unit price. Tổng khớp invoice, >0, Order ID duy nhất theo Merchant; tiền MyUSD tối đa hai chữ số (BPG-2/15 AC01). Không áp min/max hoặc Order ID length/charset đang hoãn.
+1. Merchant kết nối MetaMask/chọn Gateway từ manifest đúng network/version; nhập Order ID/items/quantity/unit price. Tổng khớp invoice >0, Order ID duy nhất theo Merchant, MyUSD tối đa hai chữ số; chuyển chính xác theo 100 raw/MyUSD (100.05 →10005). API decimal string; không dùng float hoặc đổi Gateway cho invoice cũ (BPG-15 D01/D07). Không áp min/max/Order ID charset đang hoãn.
 2. Lưu draft/snapshot mặt hàng ở backend trước ký create; draft chưa là invoice on-chain. R được snapshot lúc tạo invoice theo quyết định Jira; mốc capture/commit cụ thể chưa được tự ấn định. Merchant ký createInvoice theo ABI bàn giao; có hash thì lưu tham chiếu create/attempt bền backend, browser chỉ cache. Sửa form sau gửi không thay tx cũ.
 3. Xác minh create thành công, lấy ID từ bằng chứng/lookup EPIC-01 và kiểm chain/gateway/Merchant; không đoán invoice mới nhất/counter cuối. Chỉ sau xác minh identity mới tạo mã hiển thị/link **hoặc** QR đúng Checkout. ABI/lookup vẫn TBD Q-02/07.
 4. Sau create thành công, Merchant SIWE đúng quyền gửi Invoice cho EPIC-04 mã hóa/upload và lưu CID mapping bền đúng identity. Profile gắn Merchant; upload lỗi retry cùng tài nguyên, không create/pay lại. Thứ tự đã Accepted (BPG-19), schema/envelope/public fields còn Q-08 TBD. Dashboard list PostgreSQL chỉ invoice qua app và đối soát trạng thái chain.
 
 ## 3. Customer — Connect Wallet, Approve, Payment
 
-**Làm rõ VIP (BPG-6/13/14, [EPIC03-P2-P5][VIP]):** [mô hình ba bậc/huy hiệu](../business-rules.md#8-làm-rõ-mô-hình-vip-ba-bậc-và-huy-hiệu) không bổ sung bước tự nâng VIP khi mint. EPIC-03 đọc NFT thưởng và chỉ hiển thị hạng/huy hiệu khi đặc tả/dữ liệu được bàn giao; tên bậc/cách biểu diễn và xét/lên/chọn hạng TBD. Không quy số NFT thành hạng, thay NFT cũ hoặc tự chọn discount cao nhất. Luồng pay/mint giữ một NFT/invoice thành công thực trả >100, NFT mới không giảm payment hiện tại; quyền lợi VIP bổ sung để sau.
+**D03–D06 — BPG-7/16:** Checkout/Customer Dashboard đọc count/tier/BPS và danh sách NFT của Collection hệ thống qua ERC721Enumerable; đọc dynamic tokenURI/ảnh IPFS theo owner/hạng hiện tại. Quy tắc tại BR §9 thay TBD VIP cũ; không transfer/burn UI, không VIP NFT hoặc tier state riêng. Đọc lại sau payment thành công để phản ánh NFT/hạng mới; ảnh/metadata lỗi báo riêng, không chặn rate/payment. ABI/mapping còn 6.6.
 
 1. Mở link/QR; Checkout đọc trực tiếp invoice từ blockchain, kiểm tra tồn tại/Unpaid, hiển thị Order ID, Merchant, tiền/trạng thái (BPG-16 AC01–02). Dữ liệu tài liệu trước trả tiền chỉ gồm thông tin công khai được EPIC-04 cho phép.
-2. Kết nối đúng mạng/gateway/token invoice; đọc balance/allowance/NFT và giá contract cho Customer. Một mức 10%/15%/20% không cộng dồn; xét/chọn hạng TBD, không tự chọn mức cao nhất hoặc theo số NFT. Round Half Up thực trả cuối cùng, giảm = gốc − thực trả; VND theo R snapshot. Không tái tính historical bằng NFT/quote/R hiện tại (BPG-6/14/16/31).
+2. Kết nối đúng mạng/gateway/token từ manifest của invoice; đọc balance/allowance/NFT count/tier/BPS và quote on-chain. Rate theo D03 không cộng dồn, không tự chọn mức cao nhất. Hiển thị MyUSD hai chữ số, raw theo D01; final Round Half Up và discount = gốc − thực trả, VND theo R snapshot. Không tái tính historical bằng NFT/quote/R hiện tại.
 3. Allowance thiếu thì ký approve MyUSD đúng số phải trả hiện tại cho Gateway invoice, đủ thì bỏ qua. Lưu hash/tham chiếu khi có, chờ kết quả và đọc lại allowance/quote trước pay; flow tương thích ABI/token bàn giao. Approve success không Paid; chưa đủ allowance không tiếp tục pay (BPG-16 P1 chưa bị thay).
-4. Customer ký payInvoice. Gateway kiểm tra invoice Unpaid và balance/allowance đủ, thu đúng thực trả, áp dụng ưu đãi và mint theo EPIC-01/02: một NFT mỗi invoice thành công có số thực trả >100 MYUSD; bằng/dưới ngưỡng không mint (BPG-3/12–14).
+4. Customer xác nhận quote hiển thị rồi ký payInvoice kèm expectedPaidRaw theo ABI bàn giao. Gateway tính lại quote lúc thực thi; mismatch revert: UI đọc lại, hiển thị giá và yêu cầu xác nhận trước giao dịch mới, kể cả allowance vẫn đủ. Gateway kiểm invoice Unpaid/balance/allowance, thu đúng tiền và mint một NFT khi actualPaidRaw >10000. Payment/mint cùng tx nguyên tử: mint lỗi rollback tiền/trạng thái/Event/NFT mới; không Paid hoặc handoff Receipt. Approve đã xác nhận là tx riêng, không bị coi là payment thành công (BPG-3/12/13/16/18 D06).
 5. UI theo dõi tx; listener xác minh receipt/InvoicePaid đúng deployment và invoiceId, giao dịch thành công trước khi ứng dụng xác nhận Paid (BPG-17 AC02–03). API trả dữ liệu on-chain để đồng bộ UI. Nếu đã Withdrawn khi đọc lại thì hiển thị trạng thái hiện hành, không ép quay lại Paid.
 6. Sau xác minh mới chuyển payment historical cho Receipt, không chờ IPFS xác nhận Paid. Direct read + Payment API verify là Accepted; tạm lệch báo đồng bộ, đọc lại cùng identity/mốc block khi có, DB/cache không ghi đè chain (BPG-16/17 P2-P5). Lưu hash/attempt pay backend khi có, không tin amount/status client tự gán.
 
@@ -60,15 +62,24 @@ sequenceDiagram
     W->>T: Gui approve
     T-->>UI: Ket qua qua receipt / doc lai allowance
   end
+  UI->>P: Doc lai quote va allowance truoc pay
+  UI-->>C: Hien thi quote de xac nhan
   UI->>W: Yeu cau ky payInvoice
   alt Tu choi ky
     W-->>UI: Tu choi - khong xac nhan Paid
   else Gui giao dich
-    W->>P: payInvoice qua RPC
+    W->>P: payInvoice voi expectedPaidRaw - ABI TBD
     W-->>UI: Tx hash / Pending
-    alt Revert
+    alt Quote mismatch
+      P-->>V: Receipt that bai - quote mismatch
+      V-->>UI: Khong Paid / khong handoff
+      UI->>P: Doc lai quote va trang thai
+      UI-->>C: Hien thi gia moi / yeu cau xac nhan lai
+      Note over C,W: Khong tu ky hoac resend
+    else Mint loi hoac revert khac
       P-->>V: Receipt that bai
       V-->>UI: Loi - khong xac nhan Paid
+      Note over P,T: Mint loi rollback token / state / event / NFT moi
     else Thanh cong
       P->>T: Thu dung MyUSD / NFT theo quy tac
       P-->>V: Receipt / InvoicePaid qua RPC
@@ -169,6 +180,9 @@ Recovery diagram giả thiết response mất sau durable completion; nếu chư
 | Sai mạng | Báo lỗi rõ, không xác nhận Paid; hướng dẫn/switch-network cụ thể TBD (BPG-16 AC04) |
 | Pending approve/create/pay/withdraw | Hiển thị giao dịch Pending tách invoice status; Pending không Paid (BPG-18 AC01) |
 | Approve thành công | Đọc lại allowance, tiếp tục pay khi đáp ứng; invoice chưa thành Paid từ approve (BPG-12/16) |
+| Quote mismatch | Xác định attempt đã revert, đọc lại đúng contract/quote/allowance, hiển thị và yêu cầu xác nhận trước giao dịch mới; không tự đổi expectedPaidRaw/gửi lại dù allowance đủ (BPG-16/18 D06.4) |
+| Mint đủ điều kiện thất bại | Toàn payment tx revert, không thu MyUSD/ghi Paid/InvoicePaid/NFT mới hoặc handoff Receipt từ attempt; approve trước đó là tx riêng. Đọc lại trạng thái trước retry, không ghi đè payment hợp lệ khác; code/selector lỗi còn 6.6 (BPG-3/12/13/17/18 D06.5) |
+| NFT image/metadata IPFS lỗi | Báo lỗi hiển thị NFT riêng; tier/rate/quote/payment dựa on-chain, không hạ VIP hoặc bắt pay lại (BPG-7/16 D05) |
 | Thiếu MyUSD/allowance hoặc gas, revert | Không ghi nhận Paid từ giao dịch lỗi; hiển thị nguyên nhân dễ hiểu; MyUSD dùng trả invoice, ETH dùng gas (BPG-12/16/18; EPIC-01 BR04) |
 | Invoice không tồn tại/đã Paid hoặc Withdrawn | Không cho thanh toán; đọc lại trạng thái; không thanh toán lặp (BPG-16 AC02; EPIC-01 BR03) |
 | Sai ví rút hoặc chưa Paid/đã rút | Báo quyền/điều kiện không hợp lệ; contract không cho rút trái BR05 (BPG-15 AC04; BPG-4) |

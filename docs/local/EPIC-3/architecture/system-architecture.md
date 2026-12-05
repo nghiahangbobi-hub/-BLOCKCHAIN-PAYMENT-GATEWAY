@@ -3,12 +3,14 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Document ID / loại | P3-ARCH / Kiến trúc EPIC-03 và ranh giới tích hợp |
-| Version / trạng thái / ngày | 0.3 / Review theo quyết định Accepted; implementation chưa Verified / 2026-12-01 |
+| Version / trạng thái / ngày | 0.4 / Review; baseline D01–D07 Accepted, implementation chưa Verified / 2026-12-04 |
 | Owner | Vai trò kiến trúc EPIC-03; cá nhân TBD |
-| Nguồn / upstream | [Jira source register](../business-rules.md#6-bảng-truy-vết-jira--quyết-định--tài-liệu), [EPIC03-P2-P5], người chốt Trần Hồng Phúc; snapshot cũ giữ lịch sử |
+| Nguồn / upstream | [Jira source register hiện hành](../business-rules.md#9-baseline-d01d07-hiện-hành--04122026), D01–D07 của Trần Hồng Phúc; P2-P5 phần không bị thay thế, snapshot cũ giữ lịch sử |
 | Change log | 0.1: baseline; 0.2: stack Accepted, PostgreSQL, gateway/trust boundary, SIWE/AES và recovery; 0.3: làm rõ VIP BPG-6/13/14 [EPIC03-P2-P5][VIP], không đổi luật mint hoặc tự chốt tier |
 
 Accepted/Proposed/TBD/On Hold/Implemented/Verified theo [quy ước](../business-rules.md#1-căn-cứ-và-cách-đọc). Đây là kiến trúc thiết kế, không chứng minh hệ thống đang chạy. BPG-31/32 chốt công nghệ/setup theo người chốt, không xác nhận DoD/review liên thành viên/runtime đã hoàn tất.
+
+0.4 đồng bộ D01–D07 mới từ Jira; [Business Rules §9](../business-rules.md#9-baseline-d01d07-hiện-hành--04122026) giữ quyết định/truy vết, [Integration §12](integration-contracts.md#12-contract-bổ-sung-d01d07-cho-epic-03) giữ handoff. Không sửa thành phần Epic khác.
 
 ## 1. Tech Stack
 
@@ -19,9 +21,9 @@ Accepted/Proposed/TBD/On Hold/Implemented/Verified theo [quy ước](../business
 | Payment backend | Python/FastAPI/Web3.py | main.py chỉ /health; dependencies Web3.py, không chứng minh reader/listener chạy | Library versions/RPC/hosting |
 | Storage backend | PostgreSQL cho index/payment/Event/attempt/progress và documents/CID | Chưa có schema/DB integration trong code đã đọc | DB version/hosting/schema/locking/lease |
 | Documents / bảo mật | IPFS/Pinata, SIWE, AES-256-GCM backend | Dependencies PDF/cryptography không chứng minh đã có Receipt/auth/encryption | PDF tooling, SIWE library/session/TTL, encryption envelope/AAD, secrets/backup |
-| Tiền / NFT | MyUSD thử nghiệm, input hai chữ số; final Round Half Up, R snapshot; 10%/15%/20% không cộng dồn | Chưa có contract/luồng test để kiểm chứng | R cụ thể/decimals/raw units/supply/cấp ví và điều kiện xét/chọn hạng |
+| Tiền / NFT | D01–D06: MyUSD 2 decimals, API decimal string/DB scale 2; tier theo count, Collection Soulbound/Enumerable, dynamic tokenURI | Core offline chưa chứng minh tích hợp contract | R cụ thể, ABI/Snapshot/artifact/3 image CID và wire mapping |
 
-Không suy diễn token decimals từ hai chữ số đầu vào/làm tròn giá. PostgreSQL/SIWE/AES đã Accepted, không cần chọn lại; không tự thêm queue/thread count hoặc hosting. 18 decimals/10 triệu/10.000 token là đề xuất cũ, chưa chốt. Danh mục chi tiết và source ở [Integration Contracts §8–11](integration-contracts.md#8-identity-adapter-và-nguồn-field).
+D01 đã xác nhận 2 decimals/100 raw mỗi MyUSD, không dựa vào suy diễn input. D02 chốt supply/cấp demo (BR §9), chưa chứng minh đã deploy/cấp ví; 18 decimals không còn áp dụng. PostgreSQL/SIWE/AES giữ Accepted; không tự thêm queue/thread count/hosting.
 
 ## 2. Kiến trúc logic
 
@@ -45,6 +47,8 @@ flowchart LR
     T[MyUSD ERC-20 - EPIC-02]
     N[Loyalty NFT - EPIC-02]
   end
+  MF[Deployment Manifest chung - version / chain / ABI / address]
+  NI[IPFS - 3 NFT image URI]
   subgraph E4[EPIC-04 - BPG-8]
     D[Document Interface / SIWE / RBAC / AES-256-GCM]
     PDF[Receipt PDF]
@@ -60,6 +64,11 @@ flowchart LR
   R --> P
   P -->|transferFrom| T
   P -->|kiem tra NFT / mint| N
+  MF -->|cau hinh tin cay| UI
+  MF -->|cau hinh tin cay| API
+  MF -->|cau hinh tin cay| L
+  UI -->|count / tier / enumerate / dynamic tokenURI| N
+  UI -.->|tai anh - loi khong chan payment| NI
   UI -->|Invoice / Profile / xem tai theo quyen| D
   L -->|bang chung / tien do| IDX
   API --> IDX
@@ -77,7 +86,7 @@ UI giữ direct read theo BPG-16 AC01; Payment API đọc/xác minh chain và gi
 
 ## 3. Vai trò và ranh giới
 
-Bổ sung [EPIC03-P2-P5][VIP] của BPG-6/13/14: EPIC-02 sở hữu đặc tả Loyalty/VIP ba bậc/huy hiệu và dữ liệu NFT, phối hợp EPIC-01 về quote/mint; EPIC-03 là consumer đọc NFT thưởng và, khi có đặc tả, hiển thị hạng/huy hiệu. [Business Rules §8](../business-rules.md#8-làm-rõ-mô-hình-vip-ba-bậc-và-huy-hiệu) là nguồn mô hình chính. Chưa chọn mỗi bậc một NFT, metadata tier hay huy hiệu UI; tên bậc/điều kiện lên/chọn hạng/quan hệ NFT thưởng–VIP TBD. Ba mức 10%/15%/20% không cộng dồn và luật thưởng một NFT/invoice thực trả >100 giữ nguyên; mint không tự nâng hạng hoặc thay NFT. Không thêm quyền lợi ngoài phần huy hiệu đang làm rõ.
+Theo D03–D06, EPIC-02 sở hữu tier/BPS theo count, một Collection hệ thống Soulbound/Enumerable và dynamic tokenURI; EPIC-01/02 phối hợp quote guard/payment-mint nguyên tử. EPIC-03 đọc và hiển thị count/tier/NFT list/metadata, không triển khai mint hoặc lưu tier state riêng. Ngưỡng/tên bậc/cơ chế metadata đã chốt tại BR §9; ABI/custom getter/field mapping còn 6.6. Không mint NFT hạng mới hoặc tx sửa từng NFT; tăng hạng theo count chỉ ảnh hưởng quote lần sau.
 
 | Thành phần / owner | Trách nhiệm Confirmed | Ranh giới |
 |---|---|---|
@@ -94,14 +103,16 @@ Bổ sung [EPIC03-P2-P5][VIP] của BPG-6/13/14: EPIC-02 sở hữu đặc tả 
 
 | Quan hệ | Đầu vào cần bàn giao | Ảnh hưởng khi thiếu |
 |---|---|---|
-| EPIC-01 → 03 | ABI/address, invoice/status/read-price interface, InvoicePaid; BPG-2–5 | Chưa tích hợp contract thực |
-| EPIC-02 → 01/03 | Token/NFT ABI/address, decimals, quy ước tiền/NFT; BPG-11–14 | Chưa bảo đảm approve/giá hiển thị khớp chain |
+| EPIC-01 → 03 | ABI/Event/create lookup/historical Snapshot, quote guard; BPG-2–5, D06.6/D07 manifest | Chưa tích hợp contract thực |
+| EPIC-02 → 01/03 | Token/NFT ABI/address qua manifest, count/tier/BPS/enumeration/tokenURI; BPG-11–14 | Quy tắc units/tier đã chốt; thiếu artifact/ABI/mapping để tích hợp |
 | EPIC-03 → 04 | Invoice data và payment đã xác minh; BPG-15/17 | Chưa tạo/link tài liệu và Receipt đúng |
 | EPIC-04 → 03 | Document API/schema, ma trận quyền, ký ví/CID; BPG-19–22 | Chưa tích hợp xem/tải/lịch sử tài liệu |
 | EPIC-03 → 05/06 | DApp/API và bằng chứng hash/trạng thái/lỗi | Chưa kiểm thử/demo thực tế |
 | BPG-31 / BPG-32 → các Epic | Stack và DB/security principle đã Accepted, đã đọc mô tả/comment Jira môi trường | Topology/version/schema/RPC/URLs/secret procedure chưa bàn giao/Verified |
 
 Browser/request/cache là đầu vào chưa xác minh. Gateway được chọn từ cấu hình tin cậy tối thiểu một, gateway_id ánh xạ chain/address; giữ nguyên gateway của invoice qua create/read/approve/pay/withdraw/refresh, không dùng địa chỉ client tự khai làm gateway tin cậy. Contract thực thi tiền/quyền rút; Web3.py xác minh receipt/log đúng chain/address/identity trước dữ liệu payment. Không coi số gateway là số thread hoặc mở đa chain/cân bằng tải/deploy thêm contract.
+
+D07: nguồn cấu hình là manifest chung versioned, ABI từ source biên dịch tương ứng deployment; producer EPIC-01/02 phối hợp BPG-32, EPIC-03 chỉ tiêu thụ/đối chiếu. Gateway dùng chung MyUSD/Collection và phải được cấp MINTER_ROLE trước dùng. Quy trình/evidence tại Integration §12; chưa nhận manifest thực không tự điền artifact hoặc địa chỉ. NFT image IPFS không nằm trên đường payment; tokenURI/tier on-chain không phụ thuộc ảnh tải thành công. Khác với mã hóa/quyền tài liệu private của EPIC-04.
 
 SIWE xác thực ví/domain/URI/chain/time/nonce một lần, consume tránh đua; phiên gắn ví và kiểm quan hệ từng resource trước giải mã. Đổi ví/logout/hết phiên không kế thừa quyền ví cũ; auth signature không phải payment. Backend EPIC-04 mã hóa tài liệu riêng tư AES-256-GCM trước IPFS, key 32 byte ổn định qua restart/sao lưu riêng và nonce mới mỗi lần; không lộ key qua frontend/Git/IPFS/API công khai. CID/NFT không chứng minh quyền. EPIC-03 chỉ tích hợp UI/Document API. Ma trận quyền và lifecycle key canonical ở [Integration §10](integration-contracts.md#10-siwe-quyền-theo-resource-và-mã-hóa), secret procedure/TTL/library/envelope vẫn TBD.
 

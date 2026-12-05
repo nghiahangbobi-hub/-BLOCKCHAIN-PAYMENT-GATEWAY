@@ -13,11 +13,11 @@ Chỉ sửa phần phục vụ task được giao. Không sửa thành phần Ep
 
 ## Tài liệu phải đọc trước task
 
-Đọc [EPIC-03](docs/local/requirements/EPIC-03.md) và AC01–AC04 của cả bốn Story: [BPG-15](docs/local/requirements/US09-BPG-15.md), [BPG-16](docs/local/requirements/US10-BPG-16.md), [BPG-17](docs/local/requirements/US11-BPG-17.md), [BPG-18](docs/local/requirements/US12-BPG-18.md).
+Đọc [EPIC-03](docs/local/EPIC-3/requirements/EPIC-03.md) và AC01–AC04 của cả bốn Story: [BPG-15](docs/local/EPIC-3/requirements/US09-BPG-15.md), [BPG-16](docs/local/EPIC-3/requirements/US10-BPG-16.md), [BPG-17](docs/local/EPIC-3/requirements/US11-BPG-17.md), [BPG-18](docs/local/EPIC-3/requirements/US12-BPG-18.md).
 
-Đọc [Business Rules](docs/local/business-rules.md), [Architecture](docs/local/architecture/system-architecture.md), [Integration Contracts](docs/local/architecture/integration-contracts.md), [Payment Workflow](docs/local/architecture/payment-workflow.md) và [BPG-31](docs/local/dependencies/BPG-31.md). Đối chiếu dependencies [EPIC-01](docs/local/dependencies/EPIC-01.md), [EPIC-02](docs/local/dependencies/EPIC-02.md), [EPIC-04](docs/local/dependencies/EPIC-04.md), [EPIC-05](docs/local/dependencies/EPIC-05.md), [EPIC-06](docs/local/dependencies/EPIC-06.md).
+Đọc [Business Rules](docs/local/EPIC-3/business-rules.md), [Architecture](docs/local/EPIC-3/architecture/system-architecture.md), [Integration Contracts](docs/local/EPIC-3/architecture/integration-contracts.md), [Payment Workflow](docs/local/EPIC-3/architecture/payment-workflow.md) và [BPG-31](docs/local/EPIC-3/dependencies/BPG-31.md). Đối chiếu dependencies [EPIC-01](docs/local/EPIC-3/dependencies/EPIC-01.md), [EPIC-02](docs/local/EPIC-3/dependencies/EPIC-02.md), [EPIC-04](docs/local/EPIC-3/dependencies/EPIC-04.md), [EPIC-05](docs/local/EPIC-3/dependencies/EPIC-05.md), [EPIC-06](docs/local/EPIC-3/dependencies/EPIC-06.md).
 
-BR/AC Jira hiện hành là căn cứ. Theo [source register](docs/local/business-rules.md#6-bảng-truy-vết-jira--quyết-định--tài-liệu), [EPIC03-P2-P5] của Trần Hồng Phúc thay phần khác biệt P1; requirements/dependencies local giữ lịch sử. Không tự thêm yêu cầu, sửa snapshot Phase 1–2 hoặc triển khai **On Hold**. Nguồn mới mâu thuẫn thì ghi cả nguồn, chặn riêng phần phụ thuộc và làm rõ; không âm thầm chọn. Accepted/In Progress không chứng minh Implemented/Verified hoặc DoD review hoàn tất.
+BR/AC Jira hiện hành là căn cứ. Theo [source register](docs/local/EPIC-3/business-rules.md#6-bảng-truy-vết-jira--quyết-định--tài-liệu), [EPIC03-P2-P5] của Trần Hồng Phúc thay phần khác biệt P1; requirements/dependencies local giữ lịch sử. Không tự thêm yêu cầu, sửa snapshot Phase 1–2 hoặc triển khai **On Hold**. Nguồn mới mâu thuẫn thì ghi cả nguồn, chặn riêng phần phụ thuộc và làm rõ; không âm thầm chọn. Accepted/In Progress không chứng minh Implemented/Verified hoặc DoD review hoàn tất.
 
 ## Cấu trúc, stack và tích hợp
 
@@ -37,11 +37,11 @@ Tuân thủ đầy đủ nguồn, đặc biệt:
 - Tách Unpaid/Paid/Withdrawn khỏi trạng thái tx; báo lỗi rõ, có hash/explorer khi có và refresh không trả lặp (BPG-18).
 - Receipt chỉ nhận payment đã xác minh; IPFS lỗi không đảo payment hoặc chặn withdraw (EPIC-04 BR01–04).
 
-Cập nhật Accepted tại [Business Rules §7](docs/local/business-rules.md#7-nghiệp-vụphạm-vi-cập-nhật-accepted) và [Integration §8–11](docs/local/architecture/integration-contracts.md#8-identity-adapter-và-nguồn-field): input MyUSD hai chữ số/R snapshot, final rounding/historical; 10%/15%/20% không cộng dồn nhưng điều kiện hạng TBD; identity chain/gateway/invoice; PostgreSQL attempt/progress, canonical Receipt/ACK bền; SIWE/quyền từng resource/AES key ổn định; refresh không tự gửi bốn thao tác. BPG-33/36 thuộc phần EPIC-03; BPG-34/35 không chuyển ownership tài liệu/auth khỏi EPIC-04. Storefront GTA/TFT chỉ giả lập màn hình/dữ liệu, payment testnet vẫn thực.
+Cập nhật Accepted tại [Business Rules §7](docs/local/EPIC-3/business-rules.md#7-nghiệp-vụphạm-vi-cập-nhật-accepted) và [Integration §8–11](docs/local/EPIC-3/architecture/integration-contracts.md#8-identity-adapter-và-nguồn-field): input MyUSD hai chữ số/R snapshot, final rounding/historical; 10%/15%/20% không cộng dồn nhưng điều kiện hạng TBD; identity chain/gateway/invoice; PostgreSQL attempt/progress, canonical Receipt/ACK bền; SIWE/quyền từng resource/AES key ổn định; refresh không tự gửi bốn thao tác. BPG-33/36 thuộc phần EPIC-03; BPG-34/35 không chuyển ownership tài liệu/auth khỏi EPIC-04. Storefront GTA/TFT chỉ giả lập màn hình/dữ liệu, payment testnet vẫn thực.
 
 ## Coding, bảo mật và kiểm thử
 
-VIP theo [Business Rules §8](docs/local/business-rules.md#8-làm-rõ-mô-hình-vip-ba-bậc-và-huy-hiệu), Jira BPG-6/13/14 `[EPIC03-P2-P5][VIP]`: mô hình ba bậc/huy hiệu, mức giảm 10%/15%/20% không cộng dồn; phần VIP mới tạm chỉ huy hiệu, không thêm quyền lợi. Một NFT/invoice thành công thực trả >100 MyUSD không tự tăng bậc/thay NFT. Điều kiện lên/chọn hạng, tên bậc, quan hệ NFT–VIP và biểu diễn NFT/metadata/UI vẫn TBD; không tự đặt field/ABI/quy tắc.
+VIP theo [Business Rules §8](docs/local/EPIC-3/business-rules.md#8-làm-rõ-mô-hình-vip-ba-bậc-và-huy-hiệu), Jira BPG-6/13/14 `[EPIC03-P2-P5][VIP]`: mô hình ba bậc/huy hiệu, mức giảm 10%/15%/20% không cộng dồn; phần VIP mới tạm chỉ huy hiệu, không thêm quyền lợi. Một NFT/invoice thành công thực trả >100 MyUSD không tự tăng bậc/thay NFT. Điều kiện lên/chọn hạng, tên bậc, quan hệ NFT–VIP và biểu diễn NFT/metadata/UI vẫn TBD; không tự đặt field/ABI/quy tắc.
 
 Theo style lân cận: JavaScript hai spaces, single quotes, không semicolon; Python bốn spaces. Dùng PascalCase cho component, camelCase cho JS, snake_case cho Python. Frontend dùng ESLint; chưa có formatter chung.
 
