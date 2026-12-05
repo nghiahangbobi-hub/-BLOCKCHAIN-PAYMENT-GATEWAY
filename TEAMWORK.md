@@ -4,6 +4,8 @@ Nhánh dùng chung cho backend là codex/bpg-backend. Thư mục backend chứa 
 
 ## Mỗi thành viên cần bàn giao gì
 
+Đã có thêm lõi hóa đơn EPIC-01 trong cùng nhánh codex/bpg-backend: xem [hướng dẫn chạy contract, demo và ABI registry](contracts/EPIC01.md). Registry hiện chỉ tạo/đọc; PaymentGateway có chuyển MyUSD và thưởng NFT còn cần tích hợp. ABI này chưa thay thế ABI Gateway dùng để xác minh thanh toán trong backend.
+
 | Phần | Đầu ra bàn giao một lần cho các bên |
 |---|---|
 | EPIC-01, Nguyễn Hữu Nhiệm | Gateway trên Sepolia, ABI/event/getter/quote, block triển khai, cách lấy invoice ID, payment snapshot và lỗi expectedPaidRaw |
