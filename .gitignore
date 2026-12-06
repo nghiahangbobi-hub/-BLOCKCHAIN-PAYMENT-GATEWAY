@@ -22,3 +22,7 @@
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Local agent instructions, at any directory level
+AGENTS.md
+AGENTS.override.md
