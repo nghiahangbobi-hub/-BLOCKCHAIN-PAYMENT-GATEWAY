@@ -1,0 +1,30 @@
+{
+  "mockOnly": true,
+  "browser": "headless Microsoft Edge",
+  "viewports": [
+    1440,
+    1024,
+    390,
+    320
+  ],
+  "scenarioChecks": 132,
+  "interactionChecks": [
+    "create/review/snapshot/pending-refresh/read-result",
+    "receipt-unavailable/withdraw/dialog-escape/pending-refresh/confirmed",
+    "profile/review/upload-fixture/view",
+    "mock-json-download",
+    "transaction-details-never-promote-unpaid",
+    "document-roundtrip-keeps-invoice-status"
+  ],
+  "runtimeErrors": [],
+  "failedAssets": [],
+  "unexpectedRequests": [],
+  "screenshots": [
+    "desktop",
+    "create",
+    "detail",
+    "withdraw-dialog",
+    "mobile",
+    "mobile-detail"
+  ]
+}
