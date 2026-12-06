@@ -1,5 +1,17 @@
 ﻿# Repository Guidelines
 
+## Phạm vi hiện tại của người dùng: EPIC-01
+
+Theo yêu cầu người dùng, chỉ làm việc và push lên codex/bpg-backend. Không tự tạo/push nhánh phụ cho các phần triển khai tiếp theo. Nhánh codex/bpg-epic01-core đã được ghép đầy đủ và không còn dùng.
+
+Người dùng phụ trách EPIC-01 Smart Contract & Payment Core, BPG-2 đến BPG-5. Đã cho phép đưa lõi hóa đơn vào codex/bpg-backend. Các mục EPIC-03 bên dưới là hướng dẫn phần backend đã có, không đổi ownership của người dùng sang EPIC-03. Không mở rộng sang giao diện.
+
+Đọc contracts/EPIC01.md và contracts/AGENTS.md trước khi sửa contract. Giữ rõ InvoiceRegistry tạo/đọc, PaymentGatewayCore abstract và test harness. Không triển khai harness làm Gateway thật. Chuyển token, quote/expectedPaidRaw, mint và reentrancy cần tích hợp/test với interface EPIC-02. Kết quả local không chứng minh nghiệm thu Sepolia.
+
+## Quyết định hiện hành đọc ngày 05/12/2026
+
+Mục [EPIC02-D01-D07 | 04/12/2026] trong BPG-31/6/1/7/8/17 của Trần Hồng Phúc thay các điểm khác biệt ở tài liệu lịch sử bên dưới. MyUSD có 2 decimals, API decimal string, DB NUMERIC scale 2. Hạng theo balanceOf trước payment: 0 NFT/0%, 1–2/10%, 3–4/15%, từ 5/20%. Soulbound cấm transfer/burn. NFT mint khi thực trả >10000 raw, dùng lần sau. expectedPaidRaw và payment/mint nguyên tử, manifest chung và ABI/schema mục 6.6 còn cần bàn giao. Xem requirement.md và TEAMWORK.md để làm việc với nhánh backend. Giữ snapshot cũ để truy vết. Các khẳng định TBD về decimals, điều kiện hạng và soulbound ở phần lịch sử cần đọc theo quyết định mới này.
+
 ## Vai trò và phạm vi EPIC-03
 
 Làm việc trong vai trò Software Architect, Blockchain Developer và System Analyst cho EPIC-03/BPG-7:
