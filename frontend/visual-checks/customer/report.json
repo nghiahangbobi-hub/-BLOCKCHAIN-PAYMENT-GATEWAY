@@ -1,0 +1,600 @@
+{
+  "checks": [
+    {
+      "view": "home",
+      "width": 1440
+    },
+    {
+      "view": "loading",
+      "width": 1440
+    },
+    {
+      "view": "loading-gta",
+      "width": 1440
+    },
+    {
+      "view": "catalog",
+      "width": 1440
+    },
+    {
+      "view": "empty",
+      "width": 1440
+    },
+    {
+      "view": "error",
+      "width": 1440
+    },
+    {
+      "view": "product",
+      "width": 1440
+    },
+    {
+      "view": "checkout",
+      "width": 1440
+    },
+    {
+      "view": "approve",
+      "width": 1440
+    },
+    {
+      "view": "ready",
+      "width": 1440
+    },
+    {
+      "view": "pending",
+      "width": 1440
+    },
+    {
+      "view": "success",
+      "width": 1440
+    },
+    {
+      "view": "paid",
+      "width": 1440
+    },
+    {
+      "view": "withdrawn",
+      "width": 1440
+    },
+    {
+      "view": "failed",
+      "width": 1440
+    },
+    {
+      "view": "insufficient",
+      "width": 1440
+    },
+    {
+      "view": "notfound",
+      "width": 1440
+    },
+    {
+      "view": "recovering",
+      "width": 1440
+    },
+    {
+      "view": "rejected",
+      "width": 1440
+    },
+    {
+      "view": "rpc",
+      "width": 1440
+    },
+    {
+      "view": "unknown",
+      "width": 1440
+    },
+    {
+      "view": "network",
+      "width": 1440
+    },
+    {
+      "view": "history",
+      "width": 1440
+    },
+    {
+      "view": "history-empty",
+      "width": 1440
+    },
+    {
+      "view": "documents",
+      "width": 1440
+    },
+    {
+      "view": "receipt",
+      "width": 1440
+    },
+    {
+      "view": "invoice",
+      "width": 1440
+    },
+    {
+      "view": "preparing",
+      "width": 1440
+    },
+    {
+      "view": "unavailable",
+      "width": 1440
+    },
+    {
+      "view": "forbidden",
+      "width": 1440
+    },
+    {
+      "view": "missing",
+      "width": 1440
+    },
+    {
+      "view": "nft",
+      "width": 1440
+    },
+    {
+      "view": "account",
+      "width": 1440
+    },
+    {
+      "view": "expired",
+      "width": 1440
+    },
+    {
+      "view": "changed",
+      "width": 1440
+    },
+    {
+      "view": "merchant",
+      "width": 1440
+    },
+    {
+      "view": "transaction",
+      "width": 1440
+    },
+    {
+      "view": "home",
+      "width": 1024
+    },
+    {
+      "view": "loading",
+      "width": 1024
+    },
+    {
+      "view": "loading-gta",
+      "width": 1024
+    },
+    {
+      "view": "catalog",
+      "width": 1024
+    },
+    {
+      "view": "empty",
+      "width": 1024
+    },
+    {
+      "view": "error",
+      "width": 1024
+    },
+    {
+      "view": "product",
+      "width": 1024
+    },
+    {
+      "view": "checkout",
+      "width": 1024
+    },
+    {
+      "view": "approve",
+      "width": 1024
+    },
+    {
+      "view": "ready",
+      "width": 1024
+    },
+    {
+      "view": "pending",
+      "width": 1024
+    },
+    {
+      "view": "success",
+      "width": 1024
+    },
+    {
+      "view": "paid",
+      "width": 1024
+    },
+    {
+      "view": "withdrawn",
+      "width": 1024
+    },
+    {
+      "view": "failed",
+      "width": 1024
+    },
+    {
+      "view": "insufficient",
+      "width": 1024
+    },
+    {
+      "view": "notfound",
+      "width": 1024
+    },
+    {
+      "view": "recovering",
+      "width": 1024
+    },
+    {
+      "view": "rejected",
+      "width": 1024
+    },
+    {
+      "view": "rpc",
+      "width": 1024
+    },
+    {
+      "view": "unknown",
+      "width": 1024
+    },
+    {
+      "view": "network",
+      "width": 1024
+    },
+    {
+      "view": "history",
+      "width": 1024
+    },
+    {
+      "view": "history-empty",
+      "width": 1024
+    },
+    {
+      "view": "documents",
+      "width": 1024
+    },
+    {
+      "view": "receipt",
+      "width": 1024
+    },
+    {
+      "view": "invoice",
+      "width": 1024
+    },
+    {
+      "view": "preparing",
+      "width": 1024
+    },
+    {
+      "view": "unavailable",
+      "width": 1024
+    },
+    {
+      "view": "forbidden",
+      "width": 1024
+    },
+    {
+      "view": "missing",
+      "width": 1024
+    },
+    {
+      "view": "nft",
+      "width": 1024
+    },
+    {
+      "view": "account",
+      "width": 1024
+    },
+    {
+      "view": "expired",
+      "width": 1024
+    },
+    {
+      "view": "changed",
+      "width": 1024
+    },
+    {
+      "view": "merchant",
+      "width": 1024
+    },
+    {
+      "view": "transaction",
+      "width": 1024
+    },
+    {
+      "view": "home",
+      "width": 390
+    },
+    {
+      "view": "loading",
+      "width": 390
+    },
+    {
+      "view": "loading-gta",
+      "width": 390
+    },
+    {
+      "view": "catalog",
+      "width": 390
+    },
+    {
+      "view": "empty",
+      "width": 390
+    },
+    {
+      "view": "error",
+      "width": 390
+    },
+    {
+      "view": "product",
+      "width": 390
+    },
+    {
+      "view": "checkout",
+      "width": 390
+    },
+    {
+      "view": "approve",
+      "width": 390
+    },
+    {
+      "view": "ready",
+      "width": 390
+    },
+    {
+      "view": "pending",
+      "width": 390
+    },
+    {
+      "view": "success",
+      "width": 390
+    },
+    {
+      "view": "paid",
+      "width": 390
+    },
+    {
+      "view": "withdrawn",
+      "width": 390
+    },
+    {
+      "view": "failed",
+      "width": 390
+    },
+    {
+      "view": "insufficient",
+      "width": 390
+    },
+    {
+      "view": "notfound",
+      "width": 390
+    },
+    {
+      "view": "recovering",
+      "width": 390
+    },
+    {
+      "view": "rejected",
+      "width": 390
+    },
+    {
+      "view": "rpc",
+      "width": 390
+    },
+    {
+      "view": "unknown",
+      "width": 390
+    },
+    {
+      "view": "network",
+      "width": 390
+    },
+    {
+      "view": "history",
+      "width": 390
+    },
+    {
+      "view": "history-empty",
+      "width": 390
+    },
+    {
+      "view": "documents",
+      "width": 390
+    },
+    {
+      "view": "receipt",
+      "width": 390
+    },
+    {
+      "view": "invoice",
+      "width": 390
+    },
+    {
+      "view": "preparing",
+      "width": 390
+    },
+    {
+      "view": "unavailable",
+      "width": 390
+    },
+    {
+      "view": "forbidden",
+      "width": 390
+    },
+    {
+      "view": "missing",
+      "width": 390
+    },
+    {
+      "view": "nft",
+      "width": 390
+    },
+    {
+      "view": "account",
+      "width": 390
+    },
+    {
+      "view": "expired",
+      "width": 390
+    },
+    {
+      "view": "changed",
+      "width": 390
+    },
+    {
+      "view": "merchant",
+      "width": 390
+    },
+    {
+      "view": "transaction",
+      "width": 390
+    },
+    {
+      "view": "home",
+      "width": 320
+    },
+    {
+      "view": "loading",
+      "width": 320
+    },
+    {
+      "view": "loading-gta",
+      "width": 320
+    },
+    {
+      "view": "catalog",
+      "width": 320
+    },
+    {
+      "view": "empty",
+      "width": 320
+    },
+    {
+      "view": "error",
+      "width": 320
+    },
+    {
+      "view": "product",
+      "width": 320
+    },
+    {
+      "view": "checkout",
+      "width": 320
+    },
+    {
+      "view": "approve",
+      "width": 320
+    },
+    {
+      "view": "ready",
+      "width": 320
+    },
+    {
+      "view": "pending",
+      "width": 320
+    },
+    {
+      "view": "success",
+      "width": 320
+    },
+    {
+      "view": "paid",
+      "width": 320
+    },
+    {
+      "view": "withdrawn",
+      "width": 320
+    },
+    {
+      "view": "failed",
+      "width": 320
+    },
+    {
+      "view": "insufficient",
+      "width": 320
+    },
+    {
+      "view": "notfound",
+      "width": 320
+    },
+    {
+      "view": "recovering",
+      "width": 320
+    },
+    {
+      "view": "rejected",
+      "width": 320
+    },
+    {
+      "view": "rpc",
+      "width": 320
+    },
+    {
+      "view": "unknown",
+      "width": 320
+    },
+    {
+      "view": "network",
+      "width": 320
+    },
+    {
+      "view": "history",
+      "width": 320
+    },
+    {
+      "view": "history-empty",
+      "width": 320
+    },
+    {
+      "view": "documents",
+      "width": 320
+    },
+    {
+      "view": "receipt",
+      "width": 320
+    },
+    {
+      "view": "invoice",
+      "width": 320
+    },
+    {
+      "view": "preparing",
+      "width": 320
+    },
+    {
+      "view": "unavailable",
+      "width": 320
+    },
+    {
+      "view": "forbidden",
+      "width": 320
+    },
+    {
+      "view": "missing",
+      "width": 320
+    },
+    {
+      "view": "nft",
+      "width": 320
+    },
+    {
+      "view": "account",
+      "width": 320
+    },
+    {
+      "view": "expired",
+      "width": 320
+    },
+    {
+      "view": "changed",
+      "width": 320
+    },
+    {
+      "view": "merchant",
+      "width": 320
+    },
+    {
+      "view": "transaction",
+      "width": 320
+    }
+  ],
+  "dialogChecks": 12,
+  "flow": "Customer login/approve/pay/verify → document retry preserves Paid → Merchant withdraw → Customer receipt",
+  "errors": [],
+  "unexpectedRequests": []
+}
