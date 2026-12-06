@@ -6,7 +6,8 @@
     "build": "hardhat build",
     "test": "hardhat test",
     "typecheck": "tsc --noEmit",
-    "demo:invoice": "hardhat run scripts/demo-invoice.ts"
+    "demo:invoice": "hardhat run scripts/demo-invoice.ts",
+    "deploy:payments": "hardhat run scripts/deploy-payments.ts"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.2",
