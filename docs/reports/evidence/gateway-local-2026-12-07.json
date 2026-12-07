@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-07",
+  "environment": "Hardhat local simulation; NOT Sepolia",
+  "sourceMain": "648ede4",
+  "compiler": "0.8.34",
+  "evmTarget": "cancun",
+  "contracts": {
+    "MyUSD": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "MyUSDLoyaltyNFT": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "PaymentGateway": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"
+  },
+  "evidence": {
+    "smoke": {
+      "invoiceId": "1",
+      "paidRaw": "12000",
+      "tokenId": "1",
+      "create": "0xb444364c49030f9c127f883f7e0fbb66278b1abe2b9ca55e245a41af0a18a65a",
+      "approve": "0x60008585010d0910c3e8bce19da1930adcda4c74ea1bc4dec062fc0fbc0e97e1",
+      "pay": "0x31ff6b5f78f23f77aed383d47358f8824330b50b474162ed2056194552d16c21",
+      "withdraw": "0x5ebb20295e136c624abb4fa8054f86480c28aaa18316039152b6fa46beb5ce78"
+    },
+    "discountedPayment": {
+      "invoiceId": "2",
+      "originalRaw": "12000",
+      "discountRaw": "1200",
+      "paidRaw": "10800",
+      "create": "0x7e2c6b83f5ac63a4a8c2c9c309f6f39f0df7c7293267102c05c3d6dfab28ec11",
+      "approve": "0xbd14ddafaa1d9e989fbabfb65b8560a2bf153b4ec20cf7f0fb51f9143d3ea129",
+      "pay": "0x2cdc2cd16f36785fb9a1d140844f5a118808cf7465a9790dfa1b65740ead892f",
+      "withdraw": "0x2ac8ee52ccb57ba8eb67378f50aafa0038a65f584d44484600c34a8b33bf6073"
+    },
+    "balances": {
+      "customerNFTs": "2",
+      "merchantMyUSD": "228.00",
+      "gatewayMyUSD": "0.00"
+    }
+  }
+}

@@ -100,7 +100,7 @@ abstract contract PaymentGatewayCore {
         emit FundsWithdrawn(invoiceId, invoice.merchant, amount);
     }
 
-    function _invoice(uint256 invoiceId) private view returns (Invoice storage invoice) {
+    function _invoice(uint256 invoiceId) internal view returns (Invoice storage invoice) {
         invoice = invoices[invoiceId];
         if (invoice.merchant == address(0)) revert InvoiceNotFound();
     }

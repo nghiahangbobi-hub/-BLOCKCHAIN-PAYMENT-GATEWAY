@@ -1,6 +1,9 @@
 # Blockchain Payment Gateway
 
-Nhánh codex/bpg-backend gồm API đọc hóa đơn/xác minh thanh toán, listener lưu bằng chứng trên PostgreSQL và phần lõi hóa đơn EPIC-01 tạo/đọc độc lập với token/NFT.
+Nhánh codex/bpg-backend gồm backend đọc/xác minh thanh toán, listener/PostgreSQL và Gateway tích hợp MyUSD/NFT đã kiểm chứng local. Sepolia còn cần cấu hình và triển khai.
+
+- [Cập nhật 07/12: review Gateway, demo và hướng dẫn Sepolia](contracts/SEPOLIA.md)
+- [Báo cáo ngắn và kiến thức cần nắm ngày 07/12](docs/reports/Bao-cao-Gateway-2026-12-07.docx)
 
 - [Hướng dẫn teamwork, cài đặt, API và nâng cấp DB](TEAMWORK.md)
 - [Yêu cầu hiện hành theo quyết định Jira ngày 04/12](requirement.md)

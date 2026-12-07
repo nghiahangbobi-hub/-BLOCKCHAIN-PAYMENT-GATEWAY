@@ -6,7 +6,10 @@
     "build": "hardhat build",
     "test": "hardhat test",
     "typecheck": "tsc --noEmit",
-    "demo:invoice": "hardhat run scripts/demo-invoice.ts"
+    "demo:invoice": "hardhat run scripts/demo-invoice.ts",
+    "deploy:payments": "hardhat run scripts/deploy-payments.ts",
+    "check:sepolia": "hardhat run scripts/check-sepolia.ts",
+    "export:abi": "hardhat run scripts/export-payment-abi.ts"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.2",
@@ -22,5 +25,8 @@
     "hardhat": "^3.22.0",
     "mocha": "^12.0.3",
     "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.6.1"
   }
 }
