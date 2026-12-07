@@ -22,3 +22,6 @@
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Machine-local analysis and implementation notes
+/docs/local/
