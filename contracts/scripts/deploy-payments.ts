@@ -98,15 +98,45 @@ try {
     assert.equal(await token.balanceOf(merchant.address), 22_800n);
     assert.equal(await token.balanceOf(customer.address), DEMO_BALANCE_RAW - 22_800n);
     assert.equal(await token.balanceOf(gatewayAddress), 0n);
-    assert.equal((await gateway.getInvoice(invoiceId)).discountAmount, 0n);
+    // Read both historical invoices after withdrawal, including the first invoice
+    // after its reward has changed the customer's discount.
+    const paidEvent = gateway.interface.getEvent("InvoicePaid");
+    assert(paidEvent, "Compiled Gateway ABI is missing InvoicePaid");
+    const paymentSnapshot = async (id: bigint, receipt: typeof pay, expectedPaid: bigint) => {
+      assert.equal(receipt.status, 1);
+      const logs = receipt.logs.filter((log) =>
+        log.address === gatewayAddress && log.topics[0] === paidEvent.topicHash);
+      assert.equal(logs.length, 1, "Expected one InvoicePaid from this Gateway");
+      const [log] = logs;
+      const event = gateway.interface.decodeEventLog(paidEvent, log.data, log.topics);
+      const invoice = await gateway.getInvoice(id);
+      assert.equal(invoice.status, 2n);
+      assert.equal(invoice.merchant, merchant.address);
+      assert.equal(invoice.customer, customer.address);
+      assert.equal(invoice.amount, 12_000n);
+      assert.equal(invoice.paidAmount, expectedPaid);
+      assert.equal(invoice.discountAmount, invoice.amount - expectedPaid);
+      assert.deepEqual(Array.from(event), [
+        id, invoice.merchant, invoice.customer, invoice.amount, invoice.discountAmount, invoice.paidAmount,
+      ]);
+      const block = await receipt.getBlock();
+      return {
+        blockNumber: receipt.blockNumber, blockHash: receipt.blockHash, blockTimestamp: block.timestamp,
+        transactionIndex: log.transactionIndex, logIndex: log.index, topics: log.topics, data: log.data,
+        merchant: invoice.merchant, customer: invoice.customer, originalRaw: invoice.amount.toString(),
+        discountRaw: invoice.discountAmount.toString(), paidRaw: invoice.paidAmount.toString(),
+      };
+    };
     evidence = {
       smoke: {
         invoiceId: invoiceId.toString(), paidRaw: paidRaw.toString(), tokenId: tokenId.toString(),
         create: create.hash, approve: approve.hash, pay: pay.hash, withdraw: withdraw.hash,
+        snapshot: await paymentSnapshot(invoiceId, pay, paidRaw),
       },
       discountedPayment: { invoiceId: secondId.toString(), originalRaw: "12000",
         discountRaw: discountRaw.toString(), paidRaw: secondPaidRaw.toString(),
-        create: secondCreate.hash, approve: secondApprove.hash, pay: secondPay.hash, withdraw: secondWithdraw.hash },
+        create: secondCreate.hash, approve: secondApprove.hash, pay: secondPay.hash, withdraw: secondWithdraw.hash,
+        snapshot: await paymentSnapshot(secondId, secondPay, secondPaidRaw) },
       balances: { customerNFTs: "2", merchantMyUSD: "228.00", gatewayMyUSD: "0.00" },
     };
   } else {
