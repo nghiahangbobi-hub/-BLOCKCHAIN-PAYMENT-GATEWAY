@@ -25,3 +25,12 @@ Thumbs.db
 
 # Machine-local analysis and implementation notes
 /docs/local/
+
+# Local agent instructions, at any directory level
+AGENTS.md
+AGENTS.override.md
+
+# Personal reports and exported chat logs stay local
+/docs/reports/
+codex-session-*.md
+codex-clipboard-*

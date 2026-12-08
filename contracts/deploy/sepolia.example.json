@@ -1,0 +1,7 @@
+{
+  "version": "sepolia-v1",
+  "silverImage": "ipfs://REPLACE_SILVER_CID/image.png",
+  "goldImage": "ipfs://REPLACE_GOLD_CID/image.png",
+  "diamondImage": "ipfs://REPLACE_DIAMOND_CID/image.png",
+  "demoWallets": ["REPLACE_WITH_CUSTOMER_WALLET"]
+}

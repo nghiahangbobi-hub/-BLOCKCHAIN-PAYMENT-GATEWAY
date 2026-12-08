@@ -1,5 +1,7 @@
 # EPIC-01 — Lõi hóa đơn có thể làm độc lập
 
+**Cập nhật 07/12:** Gateway thanh toán đầy đủ và token/NFT của EPIC-02 đã có, đã ghép và kiểm chứng local. Đọc [Gateway và Sepolia](SEPOLIA.md) để dùng ABI hiện tại và bộ deploy. Các mục "chờ ghép" bên dưới giữ làm lịch sử giai đoạn 05/12, không mô tả tiến độ mới nhất.
+
 Phần này đã được ghép vào nhánh dùng chung codex/bpg-backend. Nhánh triển khai cũ codex/bpg-epic01-core đã hoàn thành vai trò và không còn dùng; từ đây chỉ làm việc/push trên codex/bpg-backend. Phục vụ BPG-2 và chuẩn bị kiểm tra vòng đời/quyền cho BPG-3/4. Chạy được mà chưa cần MyUSD/NFT của EPIC-02.
 
 ## Đã có

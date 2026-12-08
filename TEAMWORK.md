@@ -1,5 +1,7 @@
 # Bàn giao backend để nhóm tích hợp
 
+Cập nhật 07/12: đã có Gateway MyUSD/NFT và ABI Gateway thực, kiểm chứng local. Đọc [Gateway/Sepolia](contracts/SEPOLIA.md) để lấy mapping backend, chạy demo và chuẩn bị deploy. Thông tin registry-only ngày 05/12 bên dưới là lịch sử. Chưa có deployment Sepolia chính thức.
+
 Nhánh dùng chung cho backend là codex/bpg-backend. Thư mục backend chứa API FastAPI/Web3.py, listener, migration PostgreSQL và demo. Quyết định hiện hành xem [requirement.md](requirement.md). Đường dẫn API dưới đây là interface đã có trong code của nhánh, cần review cùng schema deployment chính thức.
 
 ## Mỗi thành viên cần bàn giao gì

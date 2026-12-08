@@ -4,30 +4,9 @@ import { join } from "node:path";
 import { artifacts, network } from "hardhat";
 import { DEMO_BALANCE_RAW, PAYMENT_MODULE_ID, paymentDeployment } from "../ignition/modules/PaymentDeployment.js";
 
+import { readSepoliaInput, type DeploymentInput } from "./deployment-input.js";
+
 const outputDirectory = join("ignition", "deployments");
-
-type DeploymentInput = {
-  version: string;
-  silverImage: string;
-  goldImage: string;
-  diamondImage: string;
-  demoWallets: string[];
-};
-
-async function readSepoliaInput(): Promise<DeploymentInput> {
-  const configPath = process.env.PAYMENT_DEPLOY_CONFIG;
-  assert(configPath, "Set PAYMENT_DEPLOY_CONFIG to the approved public deployment JSON");
-  const input: DeploymentInput = JSON.parse(await readFile(configPath, "utf8"));
-  assert(input && typeof input.version === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(input.version),
-    "Provide a version using letters, digits, dots, underscores or hyphens");
-  const images = [input.silverImage, input.goldImage, input.diamondImage];
-  assert(images.every((image) => typeof image === "string" && /^ipfs:\/\/[^/?#\s]+(?:\/[^\s?#]+)?$/.test(image)),
-    "Provide an IPFS image URI for Silver, Gold and Diamond");
-  assert.equal(new Set(images).size, 3, "Provide three distinct IPFS image URIs");
-  assert(Array.isArray(input.demoWallets) && input.demoWallets.length > 0 && input.demoWallets.length <= 1000,
-    "Provide 1 to 1000 demo wallet addresses");
-  return input;
-}
 
 const connection = await network.create();
 try {
@@ -106,11 +85,59 @@ try {
     assert(withdraw);
     assert.equal((await gateway.getInvoice(invoiceId)).status, 2n);
     assert.equal(await token.balanceOf(merchant.address), paidRaw);
+    const secondCreate = await (await merchantGateway.createInvoice("EPIC01-LOYALTY-SMOKE", 12_000n)).wait();
+    const secondId = await gateway.findInvoiceId(merchant.address, "EPIC01-LOYALTY-SMOKE");
+    const [, discountRaw, secondPaidRaw] = await gateway.quoteInvoice(secondId, customer.address);
+    assert.equal(discountRaw, 1_200n);
+    assert.equal(secondPaidRaw, 10_800n);
+    const secondApprove = await (await customerToken.approve(gatewayAddress, secondPaidRaw)).wait();
+    const secondPay = await (await customerGateway.payInvoice(secondId, secondPaidRaw)).wait();
+    const secondWithdraw = await (await merchantGateway.withdrawFunds(secondId)).wait();
+    assert(secondCreate && secondApprove && secondPay && secondWithdraw);
+    assert.equal(await loyalty.balanceOf(customer.address), 2n);
+    assert.equal(await token.balanceOf(merchant.address), 22_800n);
+    assert.equal(await token.balanceOf(customer.address), DEMO_BALANCE_RAW - 22_800n);
+    assert.equal(await token.balanceOf(gatewayAddress), 0n);
+    // Read both historical invoices after withdrawal, including the first invoice
+    // after its reward has changed the customer's discount.
+    const paidEvent = gateway.interface.getEvent("InvoicePaid");
+    assert(paidEvent, "Compiled Gateway ABI is missing InvoicePaid");
+    const paymentSnapshot = async (id: bigint, receipt: typeof pay, expectedPaid: bigint) => {
+      assert.equal(receipt.status, 1);
+      const logs = receipt.logs.filter((log) =>
+        log.address === gatewayAddress && log.topics[0] === paidEvent.topicHash);
+      assert.equal(logs.length, 1, "Expected one InvoicePaid from this Gateway");
+      const [log] = logs;
+      const event = gateway.interface.decodeEventLog(paidEvent, log.data, log.topics);
+      const invoice = await gateway.getInvoice(id);
+      assert.equal(invoice.status, 2n);
+      assert.equal(invoice.merchant, merchant.address);
+      assert.equal(invoice.customer, customer.address);
+      assert.equal(invoice.amount, 12_000n);
+      assert.equal(invoice.paidAmount, expectedPaid);
+      assert.equal(invoice.discountAmount, invoice.amount - expectedPaid);
+      assert.deepEqual(Array.from(event), [
+        id, invoice.merchant, invoice.customer, invoice.amount, invoice.discountAmount, invoice.paidAmount,
+      ]);
+      const block = await receipt.getBlock();
+      return {
+        blockNumber: receipt.blockNumber, blockHash: receipt.blockHash, blockTimestamp: block.timestamp,
+        transactionIndex: log.transactionIndex, logIndex: log.index, topics: log.topics, data: log.data,
+        merchant: invoice.merchant, customer: invoice.customer, originalRaw: invoice.amount.toString(),
+        discountRaw: invoice.discountAmount.toString(), paidRaw: invoice.paidAmount.toString(),
+      };
+    };
     evidence = {
       smoke: {
         invoiceId: invoiceId.toString(), paidRaw: paidRaw.toString(), tokenId: tokenId.toString(),
         create: create.hash, approve: approve.hash, pay: pay.hash, withdraw: withdraw.hash,
+        snapshot: await paymentSnapshot(invoiceId, pay, paidRaw),
       },
+      discountedPayment: { invoiceId: secondId.toString(), originalRaw: "12000",
+        discountRaw: discountRaw.toString(), paidRaw: secondPaidRaw.toString(),
+        create: secondCreate.hash, approve: secondApprove.hash, pay: secondPay.hash, withdraw: secondWithdraw.hash,
+        snapshot: await paymentSnapshot(secondId, secondPay, secondPaidRaw) },
+      balances: { customerNFTs: "2", merchantMyUSD: "228.00", gatewayMyUSD: "0.00" },
     };
   } else {
     // Ignition persists confirmed transactions on HTTP networks, including resumed deployments.
