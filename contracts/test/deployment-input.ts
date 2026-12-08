@@ -15,6 +15,10 @@ describe("Deployment config validation", function () {
       assert.throws(() => validateDeploymentInput({ ...valid(), silverImage: image }), /placeholder/);
     }
   });
+  it("allows placeholder wording in a filename under a real CID", function () {
+    const silverImage = "ipfs://bafkreidvbhs33ighmljlvr7zbv2ywwzcmp5adtf4kqvlly67cy56bdtmve/placeholder.png";
+    assert.equal(validateDeploymentInput({ ...valid(), silverImage }).silverImage, silverImage);
+  });
   it("rejects invalid, zero or duplicate demo wallets", function () {
     for (const wallets of [["not-an-address"], ["0x" + "0".repeat(40)], [...valid().demoWallets, ...valid().demoWallets]]) {
       assert.throws(() => validateDeploymentInput({ ...valid(), demoWallets: wallets }));

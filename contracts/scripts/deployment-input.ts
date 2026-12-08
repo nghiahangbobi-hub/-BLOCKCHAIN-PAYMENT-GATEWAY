@@ -18,7 +18,7 @@ export function validateDeploymentInput(value: unknown): DeploymentInput {
   const images = [input.silverImage, input.goldImage, input.diamondImage];
   assert(images.every((image) => typeof image === "string" && /^ipfs:\/\/[^/?#\s]+(?:\/[^\s?#]+)?$/.test(image)),
     "Provide an IPFS image URI for Silver, Gold and Diamond");
-  assert(images.every((image) => !/REPLACE_|PLACEHOLDER|local-test-/i.test(image)),
+  assert(images.every((image) => !/^(?:REPLACE_|PLACEHOLDER(?:$|[-_])|local-test-)/i.test(image.slice(7).split("/")[0]!)),
     "Replace all placeholder image URIs with the approved IPFS image URIs before Sepolia deployment");
   assert.equal(new Set(images).size, 3, "Provide three distinct IPFS image URIs");
   assert(Array.isArray(input.demoWallets) && input.demoWallets.length > 0 && input.demoWallets.length <= 1000,

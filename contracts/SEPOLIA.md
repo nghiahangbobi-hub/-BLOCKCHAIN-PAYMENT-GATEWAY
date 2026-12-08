@@ -37,7 +37,7 @@ npm run deploy:payments -- --network sepolia --build-profile production
 
 Preflight chỉ đọc cấu hình/chain/số dư, không gửi transaction. ETH >0 là điều kiện ban đầu, không bảo đảm đủ toàn bộ gas. Ước tính ngân sách theo gas thực tế trước khi deploy. Không chạy deploy trước khi thay toàn bộ placeholder và review địa chỉ/ảnh.
 
-Validator dùng chung cho preflight và deploy chặn URI còn chứa REPLACE_, PLACEHOLDER hoặc local-test-. Kiểm tra này không chứng minh CID tồn tại hoặc nội dung đã pin; vẫn phải kiểm tra tải ảnh trước deploy. deploy/sepolia.json là cấu hình local được ignore, file example dùng để bàn giao.
+Validator dùng chung cho preflight và deploy chặn phần CID mẫu bắt đầu bằng REPLACE_, PLACEHOLDER hoặc local-test-, không xét tên file sau CID. Kiểm tra này không chứng minh CID tồn tại hoặc nội dung đã pin; vẫn phải kiểm tra tải ảnh trước deploy. deploy/sepolia.json là cấu hình local được ignore, file example dùng để bàn giao.
 
 Script deploy dùng Ignition để lưu tiến trình và resume cùng deployment ID/version; không đổi version chỉ để chạy lại khi lỗi giữa chừng. Script triển khai cả MyUSD, NFT, Gateway mới, cấp role và cấp 10000 MyUSD cho mỗi ví demo. Nếu nhóm đã có token/NFT Sepolia muốn tái sử dụng, dừng và thống nhất manifest thay vì tạo collection thứ hai bằng script này.
 
