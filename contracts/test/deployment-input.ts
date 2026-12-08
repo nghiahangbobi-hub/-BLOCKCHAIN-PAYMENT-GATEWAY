@@ -10,6 +10,11 @@ describe("Deployment config validation", function () {
     assert.throws(() => validateDeploymentInput({ ...valid(), goldImage: "" }));
     assert.throws(() => validateDeploymentInput({ ...valid(), goldImage: "ipfs://silver" }));
   });
+  it("rejects template and local-demo images even with a real customer wallet", function () {
+    for (const image of ["ipfs://REPLACE_SILVER_CID/image.png", "ipfs://placeholder/silver.png", "ipfs://local-test-silver"]) {
+      assert.throws(() => validateDeploymentInput({ ...valid(), silverImage: image }), /placeholder/);
+    }
+  });
   it("rejects invalid, zero or duplicate demo wallets", function () {
     for (const wallets of [["not-an-address"], ["0x" + "0".repeat(40)], [...valid().demoWallets, ...valid().demoWallets]]) {
       assert.throws(() => validateDeploymentInput({ ...valid(), demoWallets: wallets }));
