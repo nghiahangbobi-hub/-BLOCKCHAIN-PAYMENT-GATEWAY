@@ -1,27 +1,46 @@
 """Validate the exported real Gateway interface against the backend adapters, without RPC."""
+import json
 from pathlib import Path
+
+from dotenv import dotenv_values
+from hexbytes import HexBytes
+from web3.datastructures import AttributeDict
 
 from app.invoice_read import InvoiceReader
 from app.payment_verification import PaymentVerifier
 
 
 def test_exported_gateway_abi_matches_backend_configuration(monkeypatch):
-    abi = Path(__file__).resolve().parents[2] / 'contracts/abi/PaymentGateway.json'
-    settings = {
-        'SEPOLIA_RPC_URL': 'http://127.0.0.1:1',
-        'PAYMENT_GATEWAY_ADDRESS': '0x0000000000000000000000000000000000000001',
-        'PAYMENT_GATEWAY_ABI_PATH': str(abi),
-        'PAYMENT_EVENT_SIGNATURE': 'InvoicePaid(uint256,address,address,uint256,uint256,uint256)',
-        'PAYMENT_EVENT_INVOICE_FIELD': 'invoiceId',
-        'PAYMENT_EVENT_HISTORY_FIELDS': '{"merchant":"merchant","customer":"customer","original_base_units":"originalAmount","discount_base_units":"discountAmount","paid_base_units":"paidAmount"}',
-        'INVOICE_GETTER_SIGNATURE': 'getInvoice(uint256)',
-        'INVOICE_GETTER_FIELDS': '{"merchant":0,"order_id":1,"amount":2,"status":3}',
-        'INVOICE_STATUS_MAP': '{"0":"unpaid","1":"paid","2":"withdrawn"}',
-        'MYUSD_DECIMALS': '2',
-    }
-    for key, value in settings.items():
-        monkeypatch.setenv(key, value)
+    tests = Path(__file__).resolve().parent
+    sample = json.loads((tests / 'fixtures/local-invoice-paid.json').read_text(encoding='utf-8'))
+    monkeypatch.chdir(tests.parent)
+    for key, value in dotenv_values('.env.example').items():
+        if value:
+            monkeypatch.setenv(key, value)
+    monkeypatch.setenv('SEPOLIA_RPC_URL', 'http://127.0.0.1:1')
+    monkeypatch.setenv('PAYMENT_GATEWAY_ADDRESS', sample['log']['address'])
     reader = InvoiceReader.from_config()
     verifier = PaymentVerifier.from_config()
     assert reader.getter.abi['outputs'][0]['components'][reader.fields['amount']]['name'] == 'amount'
-    assert verifier.historical_fields['paid_base_units'] == 'paidAmount'
+
+    # Replay a Gateway log captured by the Hardhat local deployment, with Web3's
+    # usual byte types. The expected amounts came from a separate getInvoice call.
+    assert sample['chainId'] == 31337
+    raw = sample['log']
+    log = AttributeDict({
+        **raw, 'topics': [HexBytes(topic) for topic in raw['topics']],
+        'data': HexBytes(raw['data']), 'transactionHash': HexBytes(raw['transactionHash']),
+        'blockHash': HexBytes(raw['blockHash']),
+    })
+    assert verifier.is_payment_log(log)
+    decoded = verifier.event.process_log(log)
+    assert verifier.invoice_id(decoded) == sample['invoiceId']
+    history = verifier.read_history(decoded, sample['timestamp'])
+    invoice = sample['getInvoiceAfterWithdrawal']
+    assert (history['merchant'], history['customer']) == (invoice['merchant'], invoice['customer'])
+    assert (history['original_base_units'], history['discount_base_units'], history['paid_base_units']) == (
+        invoice['originalRaw'], invoice['discountRaw'], invoice['paidRaw'],
+    )
+    assert (history['original_amount'], history['discount_amount'], history['paid_amount']) == (
+        '120.00', '12.00', '108.00',
+    )
