@@ -1,0 +1,10 @@
+{
+    "PAYMENT_GATEWAY_ABI_PATH":  "../contracts/abi/PaymentGateway.json",
+    "PAYMENT_EVENT_SIGNATURE":  "InvoicePaid(uint256,address,address,uint256,uint256,uint256)",
+    "PAYMENT_EVENT_INVOICE_FIELD":  "invoiceId",
+    "INVOICE_GETTER_SIGNATURE":  "getInvoice(uint256)",
+    "INVOICE_GETTER_FIELDS":  "{\"merchant\":0,\"order_id\":1,\"amount\":2,\"status\":3}",
+    "INVOICE_STATUS_MAP":  "{\"0\":\"unpaid\",\"1\":\"paid\",\"2\":\"withdrawn\"}",
+    "MYUSD_DECIMALS":  "2",
+    "PAYMENT_EVENT_HISTORY_FIELDS":  "{\"merchant\":\"merchant\",\"customer\":\"customer\",\"original_base_units\":\"originalAmount\",\"discount_base_units\":\"discountAmount\",\"paid_base_units\":\"paidAmount\"}"
+}

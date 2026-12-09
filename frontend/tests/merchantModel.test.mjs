@@ -18,9 +18,9 @@ test('invalid or cross-page scenario does not silently expose another page', () 
 
 test('draft money sum stays exact beyond Number safe integer and decimal precision', () => {
   assert.equal(draftTotal([{ quantity: '1', unitPrice: '9007199254740993.29' },
-    { quantity: '2', unitPrice: '0.10' }]), '9007199254740993.49')
+    { quantity: '1', unitPrice: '0.10' }]), '9007199254740993.39')
   assert.equal(draftTotal([{ quantity: '1', unitPrice: '29.00' }]), '29.00')
-  assert.equal(draftTotal([{ quantity: '0.5', unitPrice: '29.00' }]), '14.50')
+  assert.equal(draftTotal([{ quantity: '0.5', unitPrice: '29.00' }]), null)
 })
 
 test('invalid input, overprecision and nonpositive total cannot pass review', () => {

@@ -23,6 +23,9 @@
 .DS_Store
 Thumbs.db
 
+# Machine-local analysis and implementation notes
+/docs/local/
+
 # Local agent instructions, at any directory level
 AGENTS.md
 AGENTS.override.md

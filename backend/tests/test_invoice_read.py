@@ -11,6 +11,24 @@ from app.invoice_read import InvoiceReader
 from app.main import app, invoice_reader
 
 
+def test_only_official_getter_custom_error_becomes_not_found():
+    from app.invoice_read import InvoiceNotFound
+    from web3.exceptions import ContractCustomError
+    getter = MagicMock()
+    getter.abi = {'name': 'getInvoice', 'inputs': [{'type': 'uint256'}]}
+    selector = Web3.keccak(text='InvoiceNotFound()')[:4].hex().removeprefix('0x')
+    getter.return_value.call.side_effect = ContractCustomError('reverted', data='0x' + selector)
+    web3 = MagicMock()
+    web3.eth.chain_id = CHAIN_ID
+    web3.is_encodable.return_value = True
+    reader = InvoiceReader(web3, getter, {}, {}, 2)
+    with pytest.raises(InvoiceNotFound):
+        reader.read('1')
+    getter.abi['name'] = 'anotherGetter'
+    with pytest.raises(ContractCustomError):
+        reader.read('1')
+
+
 GATEWAY = Web3.to_checksum_address('0x' + '11' * 20)
 MERCHANT = Web3.to_checksum_address('0x' + '22' * 20)
 OUTPUTS = [

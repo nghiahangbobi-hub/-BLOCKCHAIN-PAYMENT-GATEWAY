@@ -1,0 +1,23 @@
+import { useState } from 'react'
+import { Button,Card,Field,KeyValue,Notice } from '../merchant/components.jsx'
+import { recoveryState } from './liveModel.js'
+
+export default function RecoveryCard({ payment }) {
+  const [hash,setHash]=useState('')
+  const state=recoveryState(payment.reference,payment.attempt)
+  if(!payment.reference && !payment.unresolved.length && !payment.attempt) return null
+  return <Card className="stack" aria-label="Phục hồi giao dịch">
+    <h2>Trạng thái giao dịch</h2>
+    {payment.reference && <><Notice title={state.title}>{state.hint}</Notice>
+      <KeyValue label="Thao tác" value={payment.reference.operation} />
+      <KeyValue label="Attempt ID" value={payment.reference.attemptId} />
+      <KeyValue label="Transaction hash" value={payment.reference.txHash??payment.attempt?.tx_hash??'Chưa biết'} />
+      {!payment.reference.txHash && !payment.attempt?.tx_hash && <><Field label="Tx hash đã gửi (nếu có)" value={hash} onChange={e=>setHash(e.target.value)} />
+        <p className="muted">Chỉ dùng hash lấy từ ví/explorer của lần gửi này. Backend sẽ kiểm tra; không nhập hash đoán hoặc ký lại.</p></>}
+      <Button disabled={payment.busy||!payment.authenticated||!!hash&&!/^0x[0-9a-fA-F]{64}$/.test(hash)} onClick={()=>payment.recover(payment.reference,hash)}>Kiểm tra lại · không gửi giao dịch</Button>
+      <p className="muted">Mất hash hoặc ví báo từ chối chưa đủ để mở khóa attempt. Quy trình release trước hash còn chờ thống nhất.</p>
+    </>}
+    {!payment.reference && payment.attempt && <Notice title={state.title}>{state.hint}</Notice>}
+    {payment.unresolved.map(row=><div className="document-row" key={row.attempt_id}><div><strong>{row.operation} · {row.status}</strong><p className="muted">{row.attempt_id}</p></div><Button disabled={payment.busy} variant="neutral" onClick={()=>{setHash('');payment.chooseAttempt(row)}}>Chọn lần thử</Button></div>)}
+  </Card>
+}

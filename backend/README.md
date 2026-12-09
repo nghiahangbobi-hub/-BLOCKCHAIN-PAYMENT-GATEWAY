@@ -1,5 +1,107 @@
 # Backend EPIC-03 — BPG-17 reader và BPG-15 draft
 
+## I03 — operational persistence, 08/12/2026
+
+Phần mới dùng ba bảng trong migration 003 do người dùng cung cấp:
+`bpg_invoice_drafts`, `bpg_invoice_index`, `bpg_transaction_attempts`.
+Không sửa schema 003/role setup 004, không tự chạy migration lúc khởi tạo service.
+Các mục reader/draft cũ bên dưới giữ làm lịch sử; API đọc/xác minh hiện có xem
+`TEAMWORK.md` tại repository root.
+
+### Code và đảm bảo trong phạm vi EPIC-03
+
+- `app/operations_models.py`: identity/principal/observation/resolution nội bộ;
+  kiểm items, exact total/precision/uint256 và giới hạn lưu R trước khi ghi NUMERIC.
+  Không chọn R hoặc tự đặt quantity policy.
+- `app/operational_store.py`: immutable snapshot; draft UUID làm khóa replay,
+  cùng ID + payload khác bị từ chối. Attempt UUID cũng không được đổi context.
+  Snapshot cũ không update/delete; chỉnh sửa tạo draft ID mới.
+- Advisory transaction lock theo chain/Gateway/wallet/resource: create khóa theo
+  Order ID qua các draft, approve/pay cùng nhóm checkout. Pending/Unknown chặn
+  reservation mới; Success chưa reconcile chặn lặp create/pay/withdraw. Approve
+  success không Paid, không thay lần preflight quote/allowance tiếp theo.
+- Attach hash chỉ một lần, hash lặp cùng attempt idempotent, hash dùng lại cho attempt
+  khác cùng chain bị từ chối. Lock/hash checks bảo vệ các writer tuân theo repository;
+  schema 003 chưa có unique unresolved constraint bảo vệ arbitrary SQL writer.
+- Trusted create resolution phải khớp identity/wallet/op/hash và draft Merchant/
+  order/amount. Ghi index và kết thúc attempt trong cùng transaction; replay sau
+  restart không tạo index thứ hai. Create Unknown không được gán invoice ID.
+- Attempt success không ghi `bpg_verified_payments`, Receipt hoặc CID. Payment
+  verification/listener cũ vẫn sở hữu đường evidence. `created_at` của index là
+  thời điểm ghi record trong app, không giả làm block timestamp của create.
+- `app/operational_service.py`: Gateway allowlist, quyền owner/chain từng resource,
+  list invoice chỉ qua app và đọc lại chain; recovery đọc refs/hash + `plan_refresh`,
+  không ký/gửi/retry giao dịch. Chain observation trả raw dạng string, không float.
+  Callback chain/receipt chạy ngoài DB transaction, sau đó repository kiểm lại context.
+
+### API opt-in và đầu vào còn thiếu
+
+`app/operations_api.py` cung cấp **router Proposed**, chưa được đăng ký vào
+`app.main`. Không có mock auth production, không tự mở API với DSN admin. Factory:
+
+```python
+router = build_operations_router(
+    auth_dependency=verified_epic04_auth,
+    service_dependency=configured_operational_service,
+)
+# Chỉ include_router sau khi nhóm review wire và có dependency thật.
+```
+
+Routes đề xuất dưới `/operations`: POST/GET draft, GET Merchant invoices,
+POST attempts, PUT attempt hash và GET recovery. Request không được khai
+Merchant/wallet/chain/status/R; identity lấy từ `Principal` đã được auth dependency
+xác thực. Tiền trong response là string. Không có endpoint cho client tự gán
+Success/Paid hoặc gửi receipt evidence. Lỗi dữ liệu 422, sai quyền 403, không tìm
+resource 404, conflict 409, persistence/integration chưa sẵn sàng 503, không lộ
+SQL/DSN/raw exceptions. Auth dependency thực quyết định 401/chống replay/session.
+
+`OperationalService` yêu cầu allowlist từ deployment được nhóm bàn giao;
+read adapter phải trả `InvoiceObservation` đúng identity, receipt adapter trả
+`Resolution` đã kiểm chain receipt. Các dataclass không tự chứng minh bằng chứng:
+chỉ dependency do server kiểm soát được tạo chúng, không chuyển từ JSON client.
+Lưu draft qua service yêu cầu quantity validator và R snapshot provider đã chốt;
+lookup create cũng phải có adapter thật. Không có callback thì đóng phần phụ thuộc,
+không tự chọn R/tier/TTL hoặc gửi giao dịch. Retry draft cũ dùng R đã lưu.
+
+Vẫn cần bàn giao/chốt: wire chính thức, SIWE/quyền từ EPIC-04, quantity và thời điểm
+capture R, read/receipt/create adapters trên deployment thật và cách nhận wallet
+rejection trước hash. I04/FE chưa nối các route này. Runtime nên dùng role hạn chế
+trong setup 004 với LOGIN/credential do quản trị cấu hình riêng; service không
+chạy setup hoặc migration bằng runtime role. `PaymentStore.initialize()` cũ sẽ
+quét 003 khi quản trị chủ động chạy; không dùng lệnh đó để thử kết nối Supabase.
+
+Schema 003 còn chứa Receipt/Profile/SIWE của EPIC-04 và TTL 5/60 phút. Code I03
+không dùng các bảng này, không coi các TTL đó đã được nhóm duyệt. Cần owner review
+trước áp dụng migration/setup vào database chung. RLS shared role `USING(true)`
+không thay kiểm quyền ví/resource trong service.
+
+### Kiểm chứng local
+
+Ngày 08/12/2026: **158 tests backend passed**, gồm replay/race, snapshot/hash
+bất biến, index+attempt rollback khi lỗi sau INSERT, recovery restart, API/auth
+boundary, Decimal String và role SELECT/INSERT/UPDATE/RLS/no DELETE/no DDL.
+PostgreSQL 17 chạy trong Docker riêng, mỗi test schema độc lập; không dùng
+`PAYMENT_DATABASE_URL` Supabase hoặc chạy migration/ghi dữ liệu lên Supabase.
+Dependency kiểm thử cài ở thư mục tạm; không đổi backend requirements.
+
+`rollback_smoke_test.sql` đã được tái sử dụng và sửa một cast: random floor phải
+thành bigint trước cộng numeric lớn, tránh invoice ID `1e+42`. Smoke chạy trên
+database test và rollback; không phải concurrency/E2E/SIWE nghiệm thu.
+Kiểm role setup dùng bản SQL 004 đổi schema sang schema test, không sửa source 004.
+
+Chạy trên **database test riêng**, bằng pytest runtime của môi trường đã cài dependencies:
+
+```powershell
+$env:BPG_TEST_DATABASE_URL = '<DSN database test riêng>'
+python -m pytest -q
+```
+
+`BPG_TEST_ROLE_SETUP=1` chỉ bật trên PostgreSQL dùng một lần có quyền quản trị role;
+không bật trên Supabase/shared server. Test tạo và dọn schema, role test nằm trong
+server tạm. Không cấu hình BPG_TEST_DATABASE_URL thì test DB skip, không tự fallback
+sang DSN app. Chưa chứng minh backend chạy bằng role riêng trên Supabase, chưa có
+E2E ví/chain/Receipt hoặc nghiệm thu toàn bộ BPG-33/36.
+
 ## Hiện trạng
 
 `app/services/invoice_reader.py` là reader core read-only, không phải Payment API đã
@@ -107,3 +209,69 @@ không là đầu vào nên lỗi tài liệu không chặn withdraw hợp lệ.
 
 Test riêng: `python -m pytest tests/test_refresh_policy.py -q`. Chưa nối UI/API,
 polling, ABI adapter hoặc phục hồi qua restart; chưa nghiệm thu BPG-18 AC01–04.
+
+## EPIC-03: integrated Gateway adapter and Quantity/R (08/12/2026)
+
+`app.gateway_adapter.GatewayAdapter` consumes the public EPIC-01 Sepolia manifest. It checks chain, deployed code, linked token/collection, two token decimals and Gateway mint role. Its `read_invoice`, `check_create` and `verify_receipt` hooks bind observations to a block, wallet, calldata, receipt, event emitter and canonical block. Create IDs come from InvoiceCreated, never the latest counter. Attempt success does not create a verified-payment or Receipt record.
+
+Existing read endpoints can use `PAYMENT_DEPLOYMENT_MANIFEST` instead of manually duplicating Gateway address/ABI. Start backend commands from `backend/`; retain the getter/event mappings in `.env.example`. Supply your private `SEPOLIA_RPC_URL` locally; never commit an RPC key. Read-only readiness command:
+
+```powershell
+python -m app.check_deployment
+```
+
+This checks deployment dependencies and reads public deployer/demo wallet ETH/MyUSD balances. It never signs, funds wallets or sends transactions. `not_configured` means RPC is missing; no on-chain success is implied by the checked-in manifest.
+
+`app.invoice_policy` implements BPG-31 QUANTITY-A and DB-D05–D08: each item quantity must numerically equal one, no input repair, multiple rows allowed. The existing proposed local wire keeps strings; it is not a new shared API decision. Validation also runs at the repository snapshot boundary. R defaults to 25000.00; `INVOICE_VND_RATE` is a local implementation configuration key, not a Jira-defined wire field. R must fit NUMERIC(18,2). `reference_vnd` uses exact Decimal and integer Round Half Up, never floating point or a live FX API.
+
+`build_operational_service(store, adapter, rate_snapshot=...)` binds chain hooks explicitly. The R provider remains explicit until capture/commit timing is agreed; `configured_rate` can be used when the caller owns the approved capture point. Same-draft retries retain persisted R. This does not approve capturing R at arbitrary draft save time, migrate the database, or mount private operations routes. EPIC-04 must supply real auth and resource ownership checks before those routes are enabled.
+
+Checks this turn: 151 available non-database backend tests passed, including real-ABI create/approve/pay/withdraw evidence tests and Quantity/R/retry tests. Database/API suites were not rerun because this machine's venv points to a missing Python 3.12 install and lacks Psycopg; tests used the cached Python 3.12 runtime with existing site-packages. PostgreSQL Docker daemon was unavailable. No Supabase write, migration or Sepolia transaction was performed. Live readiness reported missing SEPOLIA_RPC_URL.
+
+## Option 2: confirmed prepare before signing (08/12/2026)
+
+The user has approved R capture when confirming create, before MetaMask signing. `OperationalService.prepare_create` and `OperationalStore.prepare_create` persist the immutable snapshot and create attempt in one PostgreSQL transaction. A failure rolls back both. Rate capture is serialized; retries reuse the original snapshot/R even when config changes. Editing a browser draft does not capture R. The former service save-draft write fails closed; existing snapshot reads remain available.
+
+The opt-in router adds `POST /operations/prepare-create` with draft_id, attempt_id, gateway_address, order_id, items, total_amount. Response contains snapshot, attempt and reference_vnd; no client R, wallet claim or success status is accepted. Endpoint names/fields remain proposed local wire, not a Jira-approved shared API. Use the same IDs/body to recover a lost response. Receiving a prepared result is not permission to automatically resend an existing attempt. The caller may request a wallet signature only after commit succeeds, with explicit user interaction.
+
+Create verification still binds the snapshot to the official invoice identity after receipt verification. Auth must supply Principal before mounting the router. No schema/migration changes were needed. This update does not wire the mock UI to a real signer or solve wallet rejection handoff before hash.
+
+Checks for this update: 161 backend tests passed; 27 PostgreSQL tests skipped without an isolated test database. Added rollback/concurrent-prepare/in-flight-draft DB cases remain unverified on PostgreSQL. Psycopg was installed only in a temporary test dependency directory, not this project's environment or requirements. No production DB write or transaction was sent.
+
+## Transaction runtime wiring (08/12/2026)
+
+`app.main` now mounts the operations router. Every private route requires `transaction_runtime.wallet_principal`. EPIC-04 must register `app.state.wallet_auth` as a server callable `Request -> Principal` (sync or async) that verifies its real SIWE session and resource policy. Without it, routes return 401; a wallet address/header is never authentication. No mock auth or wallet-header bypass is supplied. The default deployment therefore remains blocked until the actual auth module is handed over.
+
+`transaction_runtime.operational_service` wires the manifest-backed Gateway adapter, OperationalStore and configured R provider using SEPOLIA_RPC_URL, PAYMENT_DEPLOYMENT_MANIFEST and PAYMENT_DATABASE_URL. It never initializes/migrates DB tables or uses migration credentials as a fallback. Existing schema/least-privilege runtime credentials must already be configured by the owner.
+
+Local proposed routes added: GET /operations/session returns the verified wallet/chain; POST /operations/attempts/{id}/reconcile verifies the persisted tx hash using server-side RPC and updates the owned attempt/index. The browser supplies no claimed success/evidence. Hash attachment remains PUT /operations/attempts/{id}/hash. Reconciliation reads blockchain; it does not send transactions or generate Receipt documents.
+
+Latest checks: 162 backend tests passed, 27 DB tests skipped. Readiness still reports missing SEPOLIA_RPC_URL. Auth is absent from this repo; direct Sepolia payments and PostgreSQL durability have not been verified. A wallet rejection before hash keeps the unresolved attempt; the pre-hash rejection/release handoff remains unfinished rather than accepting a client-declared terminal status.
+
+## RPC / persistence / recovery validation — 09/12/2026
+
+RPC is now configured privately and verified read-only on Sepolia chain 11155111. Manifest Gateway dependencies, token decimals and minter role matched; public deployer/demo wallet balances had nonzero ETH and MyUSD. No transaction was sent. `python -m app.check_deployment` is the repeatable read-only check; run from backend/ with project dependencies installed.
+
+`python -m app.check_persistence` checks table presence and basic access/role flags without migrations or writes. The configured application DB currently resolves only bpg_verified_payments; bpg_invoice_drafts, bpg_invoice_index and bpg_transaction_attempts are missing. Its connection role has BYPASSRLS. Runtime requires the owner to review/apply the supplied schema and provision appropriate least-privilege credentials. This update did not alter that DB or its role. Readiness is not full schema/constraint/column-level compatibility certification.
+
+All 190 backend tests passed against a disposable PostgreSQL 17 server bound to localhost, including Option 2 atomic prepare, rollback, concurrent preparation, restart, wallet ownership and setup-004 role/RLS tests. No DB suite was skipped. This validates the test schema and repository, not the application's missing operational schema or Sepolia E2E.
+
+Local proposed POST /operations/attempts/{id}/wallet-rejection records a wallet rejection report only if the owned attempt has no hash and is unresolved. It keeps the attempt Unknown with error_category=wallet_rejected_unverified. This is client metadata, not proof of rejection/revert or permission to resend. Hash/terminal evidence cannot be overwritten; a later real hash can still be attached and verified. Pre-hash release/cancellation remains an unresolved protocol decision, not implemented by trusting client status.
+
+## EPIC-03 application DB preparation — 09/12/2026
+
+A narrowly scoped, tested deployment candidate is documented in [setup/epic03/README.md](setup/epic03/README.md). It preserves original 003/004, contains only operational DDL/runtime grants, and was tested on an isolated server. Read-only application preflight confirms compatible 001/002 column names and money types, missing operational tables/helper and missing restricted runtime role; current connection bypasses RLS. No application migration, role/password or environment credential was changed. Do not invoke broad PaymentStore.initialize() for this narrow deployment; follow the explicit reviewed files and owner-run steps instead.
+
+## Application DB applied — 09/12/2026
+
+The narrow EPIC-03 deployment is now applied with user authorization; earlier missing-table/BYPASSRLS observations are historical. Three operational tables were created, verified payment data was preserved, and bpg_backend LOGIN was configured with narrow grants and RLS. PAYMENT_DATABASE_URL now contains the restricted runtime connection; the owner connection is retained privately as PAYMENT_MIGRATION_DATABASE_URL and is never an application fallback. Neither value belongs in Git, frontend configuration or logs.
+
+Postflight runtime login, table ownership/RLS, permission matrix, helper/index/constraint checks and R scale passed. Both connections use verify-full with the official Supabase public CA; provenance/fingerprint is in certs/README.md. Local data/metadata backup and sanitized deployment evidence remain in ignored docs/local/db-deployment-backups. See setup/epic03/README.md for the full record; do not rerun the already-applied schema script or broad initializer.
+
+Restart backend processes so they load the new DSN. No application DML smoke test or Sepolia transaction was run in this deployment. SIWE/Auth from EPIC-04 is still required; DB readiness does not authorize unauthenticated operations.
+
+## Server-backed recovery list — 09/12/2026
+
+The operations router now exposes GET /operations/attempts/unresolved?gateway_address=... as proposed local wire. Real Auth Principal is mandatory. It returns only this wallet/chain/configured Gateway's Pending/Unknown attempts; terminal attempts and other wallets are excluded. This is the recovery inbox required by BPG-18/36, not an expansion to full transaction history or pagination. It needs no new table or grant beyond the deployed EPIC-03 schema.
+
+The live UI selects refs from this list and calls existing attach/reconcile operations; client claims cannot turn an invoice Paid or release a pending attempt. Unverified pre-hash wallet-rejection metadata remains Unknown; cancellation/release protocol is still TBD. The isolated PostgreSQL suite (194 passed) covers wallet/chain/gateway filtering and removal of terminal attempts. No application DML or schema/role change was made in this update.

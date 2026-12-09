@@ -17,6 +17,15 @@ class PaymentConfigurationError(Exception):
 
 
 def load_gateway():
+    manifest_path = os.getenv('PAYMENT_DEPLOYMENT_MANIFEST')
+    if manifest_path:
+        from .gateway_adapter import GatewayAdapter
+        rpc_url = os.getenv('SEPOLIA_RPC_URL')
+        if not rpc_url:
+            raise PaymentConfigurationError('Missing settings: SEPOLIA_RPC_URL')
+        web3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={'timeout': 8}))
+        adapter = GatewayAdapter.from_file(web3, manifest_path)
+        return web3, adapter.gateway
     names = ('SEPOLIA_RPC_URL', 'PAYMENT_GATEWAY_ADDRESS', 'PAYMENT_GATEWAY_ABI_PATH')
     values = [os.getenv(name) for name in names]
     missing = [name for name, value in zip(names, values) if not value]

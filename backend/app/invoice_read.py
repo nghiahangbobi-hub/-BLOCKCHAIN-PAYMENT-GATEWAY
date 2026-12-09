@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from web3 import Web3
-from web3.exceptions import Web3Exception
+from web3.exceptions import ContractCustomError, Web3Exception
 
 from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
 from .money import MYUSD_DECIMALS, myusd_amount
@@ -99,7 +99,13 @@ class InvoiceReader:
             raise InvalidInvoiceId('Invoice ID is out of range for the configured getter')
 
         require_chain(self.web3, self.chain_id)
-        result = self.getter(value).call()
+        try:
+            result = self.getter(value).call()
+        except ContractCustomError as error:
+            expected = Web3.keccak(text='InvoiceNotFound()')[:4].hex().removeprefix('0x')
+            if self.getter.abi['name'] == 'getInvoice' and getattr(error, 'data', None) == '0x' + expected:
+                raise InvoiceNotFound('Invoice does not exist') from None
+            raise
         merchant = result[self.fields['merchant']]
         if int(merchant, 16) == 0:
             raise InvoiceNotFound('The Gateway returned an empty invoice')
