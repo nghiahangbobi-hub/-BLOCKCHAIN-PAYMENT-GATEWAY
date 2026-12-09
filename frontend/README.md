@@ -1,5 +1,7 @@
 # React + Vite
 
+**Current UI 09/12/2026:** main Merchant/Customer routes use live data clients; mock scenarios require `?demo=1` (legacy Merchant `?view=…` also selects demo). See “Main UI and recovery” below. Earlier milestone descriptions are historical.
+
 ## I02 — client API và đối chiếu read model (07/12/2026)
 
 Phần frontend I02 đã có; chưa cấu hình deployment thật hoặc nối màn hình mock:
@@ -222,3 +224,52 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Sepolia read integration and Quantity-A (08/12/2026)
+
+Run `npm run dev` and open `/#/integration`. This separate live-read page bundles the public EPIC-01 Sepolia manifest, connects the user's MetaMask on explicit click, reads ETH/MyUSD balance and an invoice directly from the Gateway. Wallet/network changes invalidate previous results; refresh never sends a transaction. Select Sepolia in MetaMask. Connecting a wallet does not grant SIWE authentication or document permissions.
+
+Merchant create form now fixes each account row to quantity one and removes the quantity input. Multiple account rows remain supported; invalid quantities/prices are rejected by review arithmetic and must also pass backend validation. `src/web3/invoicePolicy.js` formats reference VND from a supplied backend invoice R snapshot using exact BigInt and integer Half Up. It has no current-rate fallback for historical invoices.
+
+Existing Merchant/Customer demo screens still use mock transitions. The integration page does not sign create/approve/pay/withdraw or persist drafts. Those flows still require real auth, operational persistence runtime and approved R capture/commit handoff. No demo success is used as a chain result.
+
+Checks: 33 Node tests passed; lint and production build passed. The production build reports a bundle above 500 kB. No real-wallet transaction or full end-to-end payment has been verified.
+
+Browser checks at 1440px and 390px passed for integration and Merchant create: no horizontal overflow, no quantity input, missing-wallet message and no page runtime errors. Tested with headless Edge; real MetaMask signing was not exercised.
+
+## Explicit transaction actions at /#/integration
+
+The live integration page now has create (one TFT account, 29.00 MyUSD), approve, pay and withdraw controls. It is separate from the Figma Merchant/Customer mock scenario pages, which still retain their mock transitions. Start `npm run dev`; local /api traffic proxies to backend http://127.0.0.1:8000. Production needs the equivalent same-origin reverse proxy. The public contract manifest is bundled; private RPC/DB credentials stay backend-only.
+
+`transactions.js` checks the actual wallet/chain against GET /operations/session before every signing step. Create waits for the atomic prepare-create response and validates its snapshot/attempt before opening MetaMask. Approve uses the displayed current quote only when allowance is insufficient; pay rereads invoice/quote/allowance/balance and refuses a changed quote until a fresh user confirmation. Withdraw checks owner/Paid. User signs each operation separately; approve never auto-pays.
+
+After broadcast, tx hash is cached in the wallet/deployment-scoped reference and attached to the backend attempt before reconciliation. Refresh only reattaches the same hash idempotently and asks the backend to verify; it never signs or sends again. Pending/Unknown and pre-hash rejection keep the attempt visible and block another signing request. The unresolved pre-hash rejection release policy is not implemented. Local storage only holds references and is not authoritative persistence.
+
+Read invoice to review the quote, then explicitly click approve/pay. Read again after approve. After create confirmation, use the returned invoice ID; after payment, reconnect the Merchant wallet to withdraw. Each wallet needs a matching real SIWE session and Sepolia ETH gas; no account/key is provisioned by this UI.
+
+Latest checks: 40 Node tests, lint/build passed (bundle >500 kB warning); desktop/mobile 1440/390 controls and no-wallet error passed. Test doubles verify persistence-before-sign, auth/commit failure, wallet change, quote mismatch, allowance skip, hash attachment and read-only recovery. Real MetaMask/Sepolia E2E remains blocked by missing backend RPC and EPIC-04 auth. No transactions were sent by the agent.
+
+## Merchant / Customer live entry points — 09/12/2026
+
+- `/#/merchant/live`: connect wallet, create, list app invoices, inspect a chain invoice, share Checkout and withdraw. A matching real SIWE session is required for private APIs.
+- `/#/customer/live?invoice=ID&chain=11155111&gateway=ADDRESS`: connect Customer wallet, inspect invoice/quote, explicitly approve/pay and reconcile the attempt.
+
+Both share LiveShell and the transaction panel, using existing Merchant/Customer component styles. Links are available in the original UI footers. Original Figma demo scenario pages remain separate; this does not claim every Figma state is bound to live sources. A generated Checkout link includes the invoice's canonical chain/gateway; a foreign deployment link blocks all actions.
+
+Attempt refs now use separate cache keys per chain/gateway/wallet. Switching wallets clears visible private rows/snapshots and selects only that wallet's cached ref; DB ownership checks remain authoritative. IDs are cached before prepare/reserve so a lost commit response can be looked up after reload, without signing again. Rejected signing is reported as unverified metadata and preserves the no-resend guard. Automatic reset/release before hash is deliberately unresolved.
+
+Checks: 44 frontend tests, lint/build passed (existing bundle >500 kB warning). Edge headless checks at 1440/390 passed for both live routes, role-specific actions, invalid chain blocking and missing-wallet feedback. No actual extension signing was exercised. RPC read-only verification succeeded; Auth and the application's operational DB schema/role remain blockers to E2E writes.
+
+## Main UI and recovery — 09/12/2026
+
+Run `npm run dev`. The app root /#/merchant/invoices now opens the live Merchant workspace; /#/customer/home opens the simulated storefront with live checkout. Shared styles, cards, create form, progress indicator and confirmation modal are reused. The old scenario pages remain available explicitly via /#/merchant/invoices?demo=1&view=M01 and /#/customer/home?demo=1. Demo actions never feed the live controller or authenticate a real wallet.
+
+Merchant: connect MetaMask/check the actual session, read owned app invoices, edit/review items with quantity=1, commit prepare before signing create, inspect an invoice from chain/API, share its canonical Checkout link, and confirm full withdraw as owner. Use “Mở invoice bằng ID” for direct reads without a private list. Profile/Invoice/Receipt controls remain unavailable without EPIC-04 APIs.
+
+Customer: open the Merchant link /#/customer/live?invoice=ID&chain=11155111&gateway=ADDRESS, or enter an ID at /#/customer/checkout. A link triggers read-only invoice loading; wallet connection/signing is never automatic. Chain/API disagreement blocks payment. Quote/allowance/balance are read for the connected wallet; input changes invalidate the displayed quote; confirm approve/pay separately. Historical Paid/Withdrawn amounts come from verified invoice observations. No invoice R metadata means no fabricated historical VND.
+
+The wallet account and Loyalty NFT pages read the current wallet and collection on the manifest. NFT count, discountBps, ERC721Enumerable token IDs and dynamic tokenURI are read on-chain. Metadata failure does not affect payment/tier. Image gateway/download integration remains unconfigured; no arbitrary IPFS gateway or replacement image is invented.
+
+Recovery: GET /operations/attempts/unresolved supplies authenticated, wallet/chain/gateway-scoped Pending/Unknown refs even when browser cache is lost. Select an attempt and explicitly check it; a known broadcast hash may be submitted for backend verification. Cache is only a hint; public reads/private ownership/receipt verification determine results. Wallet/network changes clear private state; 401/session mismatch clears authenticated state. A rejection report or missing hash never resets the attempt or establishes Failed/Paid. Pre-hash release/cancellation remains TBD.
+
+Validation: 48 Node tests and 194 backend tests passed (backend PostgreSQL tests used an isolated container). Lint/build passed; existing build bundle >500 kB warning remains. `scripts/check-live-ui.mjs` tested desktop/mobile, Auth gating, explicit confirmation, stale invoice/quote invalidation, foreign deployment blocking, NFT enumeration, recovery from server refs, reload without sending, and wallet invalidation. Browser tests use test-only EIP-1193/API doubles and do not assert real SIWE or Sepolia E2E success. Supply PLAYWRIGHT_MODULE for an existing Playwright installation and LIVE_UI_URL if not using port 5174. No application DB write, real-wallet transaction, commit or push was performed for this UI/recovery update.

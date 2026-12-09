@@ -44,17 +44,16 @@ export function Product({ items = [merchantMock.product] }) {
   </div>)
 }
 
-export function InvoiceIdentity({ status, invoice = merchantMock.invoice }) {
-  const { context } = merchantMock
+export function InvoiceIdentity({ status, invoice = merchantMock.invoice, context = merchantMock.context }) {
   return <Card className="identity"><div className="identity-heading"><h2>{invoice.displayId}</h2><Status value={status} /></div>
     <div className="identity-values"><span>ID gốc: {invoice.id}</span><span>{invoice.orderId}</span>
       <span>{context.network} · {context.gateway}</span><span>{context.merchant}</span></div>
   </Card>
 }
 
-export function AmountSummary({ title = 'Tổng hóa đơn', amount = merchantMock.invoice.original, children, compact = false, showNetworkFee = true }) {
+export function AmountSummary({ title = 'Tổng hóa đơn', amount = merchantMock.invoice.original, children, compact = false, showNetworkFee = true, vnd }) {
   return <Card className={`amount-summary ${compact ? 'amount-summary--compact' : ''}`}><h2>{title}</h2><p className="amount">{amount} MyUSD</p>
-    <p className="muted">Chưa có tỷ giá quy đổi</p>{showNetworkFee && <p className="muted">Phí mạng thanh toán bằng ETH.</p>}{children}</Card>
+    <p className="muted">{vnd ? `${vnd} VND · tham khảo theo snapshot` : 'Chưa có tỷ giá quy đổi'}</p>{showNetworkFee && <p className="muted">Phí mạng thanh toán bằng ETH.</p>}{children}</Card>
 }
 
 export function Breadcrumb({ go }) {

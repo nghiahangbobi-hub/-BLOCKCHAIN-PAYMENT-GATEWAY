@@ -24,6 +24,14 @@ class OperationalStore:
         with psycopg.connect(self.database_url, connect_timeout=5, row_factory=dict_row) as conn:
             yield conn
 
+    @contextmanager
+    def _connection(self, conn=None):
+        if conn is not None:
+            yield conn
+        else:
+            with self.transaction() as connection:
+                yield connection
+
     @staticmethod
     def _owned(row, principal):
         if row is None:
@@ -46,11 +54,11 @@ class OperationalStore:
         group = 'checkout' if row['operation'] in {'approve', 'pay'} else 'withdraw'
         return prefix + [group, row['invoice_id']]
 
-    def save_draft(self, principal, gateway, draft_id, order_id, items, total, exchange_rate):
+    def save_draft(self, principal, gateway, draft_id, order_id, items, total, exchange_rate, *, _conn=None):
         gateway, draft_id = address(gateway), uuid_value(draft_id)
         items, total, rate = validated_snapshot(order_id, items, total, exchange_rate)
         values = (draft_id, principal.chain_id, gateway, principal.wallet, order_id, Jsonb(items), total, rate)
-        with self.transaction() as conn:
+        with self._connection(_conn) as conn:
             conn.execute('''INSERT INTO bpg_invoice_drafts
                 (draft_id,chain_id,gateway_address,merchant_address,order_id,items,total_amount,exchange_rate)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (draft_id) DO NOTHING''', values)
@@ -61,6 +69,26 @@ class OperationalStore:
             if actual != expected:
                 raise OperationalConflict('Draft ID already refers to another immutable snapshot')
             return row
+
+    def prepare_create(self, principal, gateway, draft_id, attempt_id, order_id, items, total, rate_provider):
+        """Option 2: one commit for R snapshot and attempt before wallet signing.
+
+        Browser drafts are not persisted by this method until explicit confirmation.
+        Rate capture is serialized with retries; failures roll back both records.
+        """
+        gateway, draft_id, attempt_id = address(gateway), uuid_value(draft_id), uuid_value(attempt_id)
+        with self.transaction() as conn:
+            self._lock(conn, [principal.chain_id, gateway, principal.wallet, 'create', order_id])
+            self._lock(conn, ['draft', str(draft_id)])
+            previous = conn.execute('SELECT * FROM bpg_invoice_drafts WHERE draft_id=%s', (draft_id,)).fetchone()
+            if previous is not None:
+                self._owned(previous, principal)
+                rate = format(previous['exchange_rate'], '.2f')
+            else:
+                rate = rate_provider(principal, gateway, draft_id)
+            snapshot = self.save_draft(principal, gateway, draft_id, order_id, items, total, rate, _conn=conn)
+            attempt = self.begin_attempt(principal, gateway, attempt_id, 'create', draft_id=draft_id, _conn=conn)
+            return {'snapshot': snapshot, 'attempt': attempt}
 
     def get_draft(self, principal, draft_id):
         with self.transaction() as conn:
@@ -76,7 +104,14 @@ class OperationalStore:
                 WHERE chain_id=%s AND gateway_address=%s AND merchant_address=%s
                 ORDER BY created_at DESC, invoice_id''', (principal.chain_id, address(gateway), principal.wallet)).fetchall()
 
-    def begin_attempt(self, principal, gateway, attempt_id, operation, *, draft_id=None, invoice_id=None):
+    def unresolved_attempts(self, principal, gateway):
+        with self.transaction() as conn:
+            return conn.execute('''SELECT * FROM bpg_transaction_attempts
+                WHERE chain_id=%s AND gateway_address=%s AND wallet_address=%s
+                AND status IN ('Pending','Unknown') ORDER BY created_at DESC,attempt_id''',
+                (principal.chain_id,address(gateway),principal.wallet)).fetchall()
+
+    def begin_attempt(self, principal, gateway, attempt_id, operation, *, draft_id=None, invoice_id=None, _conn=None):
         gateway, attempt_id = address(gateway), uuid_value(attempt_id)
         if operation not in {'create', 'approve', 'pay', 'withdraw'}:
             raise ValueError('Invalid operation')
@@ -90,7 +125,7 @@ class OperationalStore:
             identifier(invoice_id)
         context = dict(chain_id=principal.chain_id, gateway_address=gateway, wallet_address=principal.wallet,
                        operation=operation, draft_id=draft_id, invoice_id=invoice_id)
-        with self.transaction() as conn:
+        with self._connection(_conn) as conn:
             if operation == 'create':
                 draft = self._owned(conn.execute('SELECT * FROM bpg_invoice_drafts WHERE draft_id=%s', (draft_id,)).fetchone(), principal)
                 if draft['gateway_address'] != gateway:
@@ -149,6 +184,16 @@ class OperationalStore:
                 raise OperationalConflict('Transaction already belongs to another attempt')
             return conn.execute('''UPDATE bpg_transaction_attempts SET tx_hash=%s,updated_at=now()
                 WHERE attempt_id=%s RETURNING *''', (transaction_hash, row['attempt_id'])).fetchone()
+
+    def report_wallet_rejection(self, principal, attempt_id):
+        """A client report is not chain proof and cannot release the resend guard."""
+        with self.transaction() as conn:
+            row = self._locked_attempt(conn, principal, attempt_id)
+            if row['tx_hash'] is not None or row['status'] not in {'Pending', 'Unknown'}:
+                raise OperationalConflict('Attempt already has chain evidence or a terminal result')
+            return conn.execute('''UPDATE bpg_transaction_attempts SET status='Unknown',
+                error_category='wallet_rejected_unverified',updated_at=now()
+                WHERE attempt_id=%s RETURNING *''', (row['attempt_id'],)).fetchone()
 
     def resolve_attempt(self, principal, attempt_id, resolution):
         """Worker/service entry only. No HTTP endpoint accepts this evidence object."""

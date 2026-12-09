@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from .money import MAX_RAW_AMOUNT, myusd_amount
+from .invoice_policy import validate_quantities
 from .services.invoice_draft import DraftLineItem, InvoiceDraft, parse_myusd
 
 
@@ -114,7 +115,9 @@ class Resolution:
 
 
 def validated_snapshot(order_id, items, total, exchange_rate):
-    """Reject precision loss before NUMERIC coerces it; quantity policy is not invented."""
+    """Enforce QUANTITY-A before persisting the immutable signing snapshot."""
+    if not validate_quantities(items):
+        raise ValueError('Every game-account line must have quantity one')
     if not isinstance(items, list) or not items:
         raise ValueError('Items must be a nonempty array')
     lines = []

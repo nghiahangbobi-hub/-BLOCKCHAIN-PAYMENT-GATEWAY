@@ -8,10 +8,14 @@ from web3.exceptions import Web3Exception
 from .gateway import PaymentConfigurationError
 from .invoice_read import InvalidInvoiceData, InvalidInvoiceId, InvoiceNotFound, InvoiceReader
 from .payment_verification import NoMatchingPayment, PaymentVerifier
+from .transaction_runtime import mount_transactions
 
 
 load_dotenv()
 app = FastAPI(title='Blockchain Payment Gateway API')
+
+# Fail closed until EPIC-04 configures app.state.wallet_auth(Request)->Principal.
+mount_transactions(app)
 
 
 @app.get('/health')

@@ -1,0 +1,66 @@
+import { BrowserProvider, Contract, getAddress } from 'ethers'
+import manifest from '../../../contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json'
+import { createReadIntegration } from './readIntegration.js'
+import { createTransactions, operationsClient } from './transactions.js'
+import { quoteView,walletData } from './liveModel.js'
+
+export { manifest }
+const fail = code => { throw Object.assign(Error(code),{ code }) }
+export function createLiveApi(ethereum = window.ethereum) {
+  if (!ethereum) fail('missing_wallet')
+  const provider = new BrowserProvider(ethereum)
+  const api = operationsClient()
+  const read = createReadIntegration({ manifest, provider, apiBaseUrl: new URL('/api/',window.location.origin).href })
+  const contract = name => new Contract(manifest.contracts[name].address,manifest.contracts[name].abi,provider)
+  async function wallet(request = false) {
+    const accounts = await provider.send(request ? 'eth_requestAccounts':'eth_accounts',[])
+    if (!accounts.length) fail('missing_wallet')
+    if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) fail('network_mismatch')
+    return getAddress(accounts[0])
+  }
+  async function session(address) {
+    const current = await wallet()
+    if (current !== getAddress(address)) fail('session_mismatch')
+    const row = await api('session')
+    if (getAddress(row.wallet) !== current || row.chain_id !== manifest.chainId) fail('session_mismatch')
+    return row
+  }
+  return {
+    provider, api, wallet, session,
+    async invoice(id) { return read.readInvoice(id) },
+    async checkout(id,address) {
+      const result = await read.readInvoice(id)
+      if (!result.invoice || result.invoice.status !== 'Unpaid' || !address) return { ...result, quote: null }
+      if (await wallet() !== getAddress(address)) fail('session_mismatch')
+      const [raw,allowance,balance,nftCount] = await Promise.all([
+        contract('PaymentGateway').quoteInvoice(BigInt(id),address),
+        contract('MyUSD').allowance(address,manifest.contracts.PaymentGateway.address),
+        contract('MyUSD').balanceOf(address),contract('MyUSDLoyaltyNFT').balanceOf(address),
+      ])
+      if (await wallet() !== getAddress(address)) fail('session_mismatch')
+      return { ...result, quote: quoteView(raw), allowance, balance, nftCount: nftCount.toString() }
+    },
+    async merchant(address) {
+      await session(address)
+      const query = `gateway_address=${encodeURIComponent(manifest.contracts.PaymentGateway.address)}`
+      const [invoices,unresolved] = await Promise.all([api(`invoices?${query}`),api(`attempts/unresolved?${query}`)])
+      return walletData(invoices,unresolved,address,manifest)
+    },
+    async nfts(address,current) {
+      if(await wallet()!==getAddress(address))fail('session_mismatch')
+      const collection=contract('MyUSDLoyaltyNFT')
+      const [count,bps]=await Promise.all([collection.balanceOf(address),collection.discountBps(address)])
+      const tokens=[]
+      for(let i=0n;i<count;i++) {
+        if(!current())return null
+        const id=await collection.tokenOfOwnerByIndex(address,i)
+        let uri=null
+        try {uri=await collection.tokenURI(id)} catch { /* Metadata failure never changes payment/tier. */ }
+        tokens.push({id:id.toString(),uri})
+      }
+      if(await wallet()!==getAddress(address))fail('session_mismatch')
+      return {count:count.toString(),discountBps:Number(bps),tokens}
+    },
+    transactions(onReference) { return createTransactions({ manifest,provider,api,onReference }) },
+  }
+}

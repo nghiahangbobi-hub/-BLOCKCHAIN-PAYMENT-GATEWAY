@@ -1,3 +1,4 @@
+import Progress from './Progress.jsx'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Card, Heading, KeyValue, Product, Status } from '../merchant/components.jsx'
 import { DocumentStatePage, PaymentStatePage, WalletDialog } from './StatePages.jsx'
@@ -7,21 +8,11 @@ import { customerMock as mock } from './mockData.js'
 import { customerViews, resultCopy } from './views.js'
 import tftLoading from '../assets/customer/loading-tft.png'
 import gtaLoading from '../assets/customer/loading-gta.png'
-import cape from '../assets/customer/pengu-cape.svg'
-import feet from '../assets/customer/pengu-feet.svg'
-import body from '../assets/customer/pengu-body.svg'
-import crown from '../assets/customer/pengu-crown.svg'
 import './customer.css'
 
 const subscribe = callback => {
   window.addEventListener('hashchange', callback)
   return () => window.removeEventListener('hashchange', callback)
-}
-function Progress({ step, complete = false, guidance }) {
-  return <Card className="checkout-progress"><div className="progress-steps">{['Đăng nhập ví', 'Cho phép MyUSD', 'Xác nhận thanh toán', 'Hoàn tất'].map((label, i) => <div key={label} className={`progress-step ${i <= step ? 'active' : ''}`}>
-    <div className="pengu-lane">{i === step && !complete && <div className="checkout-pengu" aria-hidden="true"><img className="cape" src={cape} alt="" /><img className="feet" src={feet} alt="" /><img className="body" src={body} alt="" /><img className="crown" src={crown} alt="" /></div>}</div>
-    <div className={`step-line ${complete ? 'step-line--complete' : ''}`}><span>{complete || i < step ? '✓' : i + 1}</span></div><strong className={complete ? 'completed-label' : ''}>{label}</strong><span className={`muted ${complete ? 'completed-label' : ''}`}>{complete ? 'Đã xong' : ['Xác minh chủ ví', 'Cấp quyền sử dụng', 'Kiểm tra số tiền', 'Xem biên nhận'][i]}</span>
-  </div>)}</div><p className="muted">{guidance ?? (step === 3 ? 'Xem lại hóa đơn và chứng từ thanh toán.' : 'Kiểm tra thông tin trước khi xác nhận trong ví.')}</p></Card>
 }
 export default function CustomerApp({ demo, setDemo, authenticated, setAuthenticated }) {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
@@ -34,13 +25,13 @@ export default function CustomerApp({ demo, setDemo, authenticated, setAuthentic
   const go = next => {
     setNotice('')
     if (['expired', 'changed', 'forbidden'].includes(next)) setAuthenticated(false)
-    window.location.hash = `#/customer/${next}`
+    window.location.hash = `#/customer/${next}?demo=1`
   }
   useEffect(() => {
     main.current?.focus()
     window.scrollTo(0, 0)
     if (!['loading', 'loading-gta'].includes(view)) return
-    const timer = window.setTimeout(() => { window.location.hash = `#/customer/${view === 'loading' ? 'catalog' : 'empty'}` }, 2000)
+    const timer = window.setTimeout(() => { window.location.hash = `#/customer/${view === 'loading' ? 'catalog' : 'empty'}?demo=1` }, 2000)
     return () => window.clearTimeout(timer)
   }, [view])
   const { invoice, items, status } = demo
@@ -73,7 +64,7 @@ export default function CustomerApp({ demo, setDemo, authenticated, setAuthentic
   else if (view === 'nft') content = <><Heading title="Loyalty NFT" /><Card className="empty-state"><h2>{authenticated ? 'Ví chưa có Loyalty NFT' : 'Đăng nhập để xem NFT'}</h2><p>Vẫn có thể thanh toán theo giá thông thường.</p><Button onClick={() => authenticated ? go('catalog') : login()}>{authenticated ? 'Khám phá tài khoản' : 'Đăng nhập bằng ví'}</Button></Card></>
   else if (view === 'merchant' || view === 'transaction') content = <><Heading title={view === 'merchant' ? 'Thông tin Merchant' : 'Thông tin giao dịch'} /><Card className="stack">{view === 'merchant' ? <><h2>GameVault Demo</h2><p>Thông tin công khai</p><KeyValue label="Ví Merchant mẫu" value={mock.context.merchant} /><p className="muted">Hồ sơ riêng tư chỉ dành cho Merchant sở hữu.</p></> : <><KeyValue label="Hóa đơn" value={invoice.displayId} /><KeyValue label="Mạng / Gateway" value="Sepolia · Gateway 01" /><KeyValue label="Transaction hash" value={null} /><p>Transaction hash và liên kết explorer hiển thị khi có dữ liệu giao dịch thực.</p></>}<Button variant="neutral" onClick={() => go('checkout')}>Về hóa đơn</Button></Card></>
   else content = <><Heading title={{ expired: 'Phiên xác thực đã hết hạn', changed: 'Ví đã thay đổi', preparing: 'Chứng từ đang được chuẩn bị', unavailable: 'Chứng từ chưa sẵn sàng', forbidden: 'Không có quyền truy cập', missing: 'Không tìm thấy nội dung' }[view]} /><Card className="empty-state"><p>Không thay đổi trạng thái thanh toán khi chưa có kết quả xác minh.</p><Button onClick={() => ['expired', 'changed'].includes(view) ? (setAuthenticated(false), login()) : go('home')}>{['expired', 'changed'].includes(view) ? 'Xác thực lại ví' : 'Về trang chủ'}</Button></Card></>
-  return <div className="customer-app"><a className="skip-link" href="#customer-main" onClick={e => { e.preventDefault(); main.current?.focus() }}>Bỏ qua điều hướng</a><header className="customer-header"><a className="customer-brand" href="#/customer/home">GameVault</a><span className="demo-badge">BẢN MÔ PHỎNG</span><nav aria-label="Điều hướng Customer"><Button variant="subtle" onClick={() => go('home')}>Trang chủ</Button><Button variant="subtle" onClick={() => go('history')}>Hóa đơn đã thanh toán</Button></nav><Button onClick={() => authenticated ? go('account') : login()}>{authenticated ? 'Ví mẫu 0x…C001' : 'Đăng nhập bằng ví'}</Button></header><main id="customer-main" ref={main} tabIndex="-1" className={`customer-main ${view === 'home' ? 'customer-main--home' : ''}`} data-customer-view={view}>{view !== 'home' && !designState && <div className="customer-breadcrumb"><a href="#/customer/home">Trang chủ</a><span>/</span><span>{['checkout', 'approve', 'ready'].includes(view) ? 'Thanh toán' : 'Tài khoản game'}</span></div>}{notice && <p role="status" className="notice">{notice}</p>}{content}</main><footer className="customer-footer"><span>GameVault · Blockchain Payment Gateway</span><div className="actions"><span>Dự án học tập · Tài khoản giả lập</span><a href="#/merchant/invoices?view=M01">Merchant (mẫu)</a><details className="scenario-picker"><summary>Kịch bản mẫu</summary><label>Màn hình<select aria-label="Kịch bản Customer" value={view} onChange={e => go(e.target.value)}>{customerViews.map(item => <option key={item}>{item}</option>)}</select></label><p>Không gọi API, không gửi giao dịch. Dữ liệu mất khi tải lại trang.</p></details></div></footer>
+  return <div className="customer-app"><a className="skip-link" href="#customer-main" onClick={e => { e.preventDefault(); main.current?.focus() }}>Bỏ qua điều hướng</a><header className="customer-header"><a className="customer-brand" href="#/customer/home?demo=1">GameVault</a><span className="demo-badge">BẢN MÔ PHỎNG</span><nav aria-label="Điều hướng Customer"><Button variant="subtle" onClick={() => go('home')}>Trang chủ</Button><Button variant="subtle" onClick={() => go('history')}>Hóa đơn đã thanh toán</Button></nav><Button onClick={() => authenticated ? go('account') : login()}>{authenticated ? 'Ví mẫu 0x…C001' : 'Đăng nhập bằng ví'}</Button></header><main id="customer-main" ref={main} tabIndex="-1" className={`customer-main ${view === 'home' ? 'customer-main--home' : ''}`} data-customer-view={view}>{view !== 'home' && !designState && <div className="customer-breadcrumb"><a href="#/customer/home?demo=1">Trang chủ</a><span>/</span><span>{['checkout', 'approve', 'ready'].includes(view) ? 'Thanh toán' : 'Tài khoản game'}</span></div>}{notice && <p role="status" className="notice">{notice}</p>}{content}</main><footer className="customer-footer"><span>GameVault · Blockchain Payment Gateway</span><div className="actions"><span>Dự án học tập · Tài khoản giả lập</span><a href="#/customer/live">Checkout Sepolia</a><a href="#/merchant/live">Merchant Sepolia</a><a href="#/merchant/invoices?view=M01">Merchant (mẫu)</a><details className="scenario-picker"><summary>Kịch bản mẫu</summary><label>Màn hình<select aria-label="Kịch bản Customer" value={view} onChange={e => go(e.target.value)}>{customerViews.map(item => <option key={item}>{item}</option>)}</select></label><p>Không gọi API, không gửi giao dịch. Dữ liệu mất khi tải lại trang.</p></details></div></footer>
     {authStep && <WalletDialog stage={authStep} amount={invoice.actualPaid} onClose={() => setAuthStep(null)} onReject={() => { setAuthStep(null); setNotice('Đã từ chối đăng nhập. Chưa xác thực ví.') }} onContinue={() => {
       if (authStep === 'connect') setAuthStep('sign')
       else if (authStep === 'sign') setAuthStep('confirm')

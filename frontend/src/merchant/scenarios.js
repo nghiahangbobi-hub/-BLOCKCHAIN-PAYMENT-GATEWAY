@@ -1,3 +1,6 @@
+import { myusdToRaw, rawToMyusd } from '../web3/money.js'
+import { quantityIsOne } from '../web3/invoicePolicy.js'
+
 // 33 Figma frames -> eight shared page types and explicit fixture states.
 export const scenarios = [
   ['A01', 'access', 'connect', 'Kết nối ví', '57:1630'],
@@ -55,21 +58,14 @@ export function invoiceStatusFor(scenario) {
   return 'Unpaid'
 }
 
-// Exact draft arithmetic only; not token units, quantity policy or backend validation.
+// QUANTITY-A: every account line is one item; backend validates again before persist.
 export function draftTotal(items) {
   try {
-    const values = items.map(item => {
-      if (!/^-?\d+(\.\d+)?$/.test(item.quantity) || !/^-?\d+(\.\d{1,2})?$/.test(item.unitPrice)) throw Error()
-      const [whole, fraction = ''] = item.quantity.replace('-', '').split('.')
-      const [price, cents = ''] = item.unitPrice.replace('-', '').split('.')
-      return { numerator: BigInt(whole + fraction) * BigInt(price + cents.padEnd(2, '0')) *
-        (item.quantity.startsWith('-') !== item.unitPrice.startsWith('-') ? -1n : 1n), scale: fraction.length }
-    })
-    const scale = Math.max(0, ...values.map(value => value.scale))
-    const raw = values.reduce((sum, value) => sum + value.numerator * 10n ** BigInt(scale - value.scale), 0n)
-    const divisor = 10n ** BigInt(scale)
-    if (raw <= 0n || raw % divisor !== 0n) return null
-    const cents = raw / divisor
-    return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`
+    if (!Array.isArray(items) || !items.length) return null
+    const raw = items.reduce((sum, item) => {
+      if (!quantityIsOne(item.quantity)) throw Error()
+      return sum + myusdToRaw(item.unitPrice, { positive: true })
+    }, 0n)
+    return rawToMyusd(raw)
   } catch { return null }
 }

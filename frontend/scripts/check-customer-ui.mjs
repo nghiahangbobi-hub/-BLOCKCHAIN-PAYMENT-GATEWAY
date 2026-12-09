@@ -21,7 +21,7 @@ try {
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 960 })
     for (const view of customerViews) {
-      await page.goto(`${base}#/customer/${view}`)
+      await page.goto(`${base}#/customer/${view}?demo=1`)
       await page.locator(`[data-customer-view="${view}"]`).waitFor()
       await page.evaluate(() => document.fonts.ready)
       await page.evaluate(() => Promise.all([...document.images].map(img => img.decode())))
@@ -41,11 +41,11 @@ try {
       await dialog.screenshot({ path: fileURLToPath(new URL(`${filename}-${width}.png`, output)) })
     }
   }
-  await page.goto(`${base}#/customer/home`)
+  await page.goto(`${base}#/customer/home?demo=1`)
   const gta = page.getByAltText('GTA 6 — xe thể thao tại Vice City lúc hoàng hôn')
   await gta.evaluate(img => img.decode())
   assert.equal(await gta.evaluate(img => img.naturalWidth > 0 && Math.round(img.getBoundingClientRect().height) === 160), true)
-  await page.goto(`${base}#/customer/checkout`)
+  await page.goto(`${base}#/customer/checkout?demo=1`)
   await page.getByRole('button', { name: 'Đăng nhập bằng ví', exact: true }).last().click()
   await inspectDialog('wallet-connect')
   await page.keyboard.press('Escape')
@@ -63,16 +63,16 @@ try {
   await page.getByRole('button', { name: 'Quay lại Checkout', exact: true }).click()
   await page.getByRole('button', { name: 'Thanh toán 29.00 MyUSD', exact: true }).click()
   await page.getByRole('button', { name: 'Kiểm tra lại trạng thái', exact: true }).click()
-  await page.evaluate(() => { window.location.hash = '#/customer/checkout' })
+  await page.evaluate(() => { window.location.hash = '#/customer/checkout?demo=1' })
   assert(await page.getByRole('button', { name: 'Đang chờ xác minh', exact: true }).isDisabled())
-  await page.evaluate(() => { window.location.hash = '#/customer/pending' })
+  await page.evaluate(() => { window.location.hash = '#/customer/pending?demo=1' })
   await page.getByRole('button', { name: 'Xác minh thành công (mẫu)', exact: true }).click()
   for (const [view, action] of [['preparing', 'Kiểm tra biên nhận'], ['unavailable', 'Thử tải lại'], ['missing', 'Kiểm tra lại']]) {
-    await page.evaluate(next => { window.location.hash = `#/customer/${next}` }, view)
+    await page.evaluate(next => { window.location.hash = `#/customer/${next}?demo=1` }, view)
     await page.getByRole('button', { name: action, exact: true }).click()
     await page.getByText('Hóa đơn: Paid · invoice-01-DEMO', { exact: true }).waitFor()
   }
-  await page.evaluate(() => { window.location.hash = '#/customer/unknown' })
+  await page.evaluate(() => { window.location.hash = '#/customer/unknown?demo=1' })
   await page.getByRole('button', { name: 'Kiểm tra lại trạng thái', exact: true }).click()
   assert(await page.getByRole('button', { name: 'Đang khóa gửi lại', exact: true }).isDisabled())
   await page.getByRole('link', { name: 'Merchant (mẫu)', exact: true }).click()

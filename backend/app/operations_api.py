@@ -8,8 +8,11 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict
+from requests.exceptions import RequestException, Timeout
+from web3.exceptions import Web3Exception
 
 from .operational_service import OperationsNotConfigured
+from .gateway import PaymentConfigurationError
 from .operations_models import OperationalConflict, OperationalForbidden, OperationalNotFound, Principal
 
 
@@ -33,6 +36,10 @@ class AttemptBody(StrictBody):
     invoice_id: str | None = None
 
 
+class PrepareCreateBody(DraftBody):
+    attempt_id: str
+
+
 class HashBody(StrictBody):
     tx_hash: str
 
@@ -50,6 +57,10 @@ def build_operations_router(*, auth_dependency, service_dependency):
             raise HTTPException(401, 'Verified wallet authentication required')
         return value
 
+    @router.get('/session')
+    def session(actor=Depends(principal)):
+        return {'wallet': actor.wallet, 'chain_id': actor.chain_id}
+
     def invoke(action):
         try:
             return jsonable_encoder(action(), custom_encoder={Decimal: lambda v: format(v, 'f'), UUID: str, datetime: lambda v: v.isoformat()})
@@ -61,7 +72,9 @@ def build_operations_router(*, auth_dependency, service_dependency):
             raise HTTPException(409, 'Operational conflict; reconcile before retry') from None
         except ValueError:
             raise HTTPException(422, 'Invalid operational data') from None
-        except (OperationsNotConfigured, psycopg.Error):
+        except Timeout:
+            raise HTTPException(504, 'Blockchain RPC timed out') from None
+        except (OperationsNotConfigured, psycopg.Error, RequestException, Web3Exception, PaymentConfigurationError):
             raise HTTPException(503, 'Operational persistence or integration is unavailable') from None
 
     @router.post('/drafts', status_code=201)
@@ -71,6 +84,11 @@ def build_operations_router(*, auth_dependency, service_dependency):
     @router.get('/drafts/{draft_id}')
     def get_draft(draft_id: str, actor=Depends(principal), service=Depends(service_dependency)):
         return invoke(lambda: service.get_draft(actor, draft_id))
+
+    @router.post('/prepare-create')
+    def prepare_create(body: PrepareCreateBody, actor=Depends(principal), service=Depends(service_dependency)):
+        return invoke(lambda: service.prepare_create(actor, body.gateway_address, body.draft_id,
+            body.attempt_id, body.order_id, body.items, body.total_amount))
 
     @router.get('/invoices')
     def list_invoices(gateway_address: str, actor=Depends(principal), service=Depends(service_dependency)):
@@ -88,5 +106,18 @@ def build_operations_router(*, auth_dependency, service_dependency):
     @router.get('/attempts/{attempt_id}/recovery')
     def recovery(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
         return invoke(lambda: service.recovery(actor, attempt_id))
+
+    @router.get('/attempts/unresolved')
+    def unresolved_attempts(gateway_address: str, actor=Depends(principal), service=Depends(service_dependency)):
+        return invoke(lambda: service.unresolved_attempts(actor, gateway_address))
+
+    @router.post('/attempts/{attempt_id}/wallet-rejection')
+    def wallet_rejection(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
+        return invoke(lambda: service.report_wallet_rejection(actor, attempt_id))
+
+    @router.post('/attempts/{attempt_id}/reconcile')
+    def reconcile(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
+        # User supplies only a reference; evidence is read by the backend adapter.
+        return invoke(lambda: service.reconcile(actor, attempt_id))
 
     return router

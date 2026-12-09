@@ -38,13 +38,13 @@ export function InvoiceListPage({ state, go, invoiceView = invoice, invoiceStatu
     <p className="muted">Dữ liệu minh họa · Thời gian hiển thị UTC+7</p></>
 }
 
-function DraftSnapshot({ draft }) {
+function DraftSnapshot({ draft, context: currentContext = context }) {
   return <Card className="stack"><h2>Nội dung hóa đơn</h2><KeyValue label="Order ID" value={draft.orderId} />
-    <KeyValue label="Gateway / mạng" value={`${context.gateway} · ${context.network}`} /><KeyValue label="Merchant" value={context.merchant} />
+    <KeyValue label="Gateway / mạng" value={`${currentContext.gateway} · ${currentContext.network}`} /><KeyValue label="Merchant" value={currentContext.merchant} />
     <Product items={draft.items} /><p className="amount-small">Tổng: {draftTotal(draft.items) ?? '—'} MyUSD</p><p className="muted">Bản dữ liệu đã kiểm tra cho yêu cầu này.</p></Card>
 }
 
-export function CreatePage({ state, draft, setDraft, snapshot, onReview, onComplete, go }) {
+export function CreatePage({ state, draft, setDraft, snapshot, onReview, onComplete, go, live = false, busy = false, onSign, context: currentContext = context }) {
   const editing = state === 'draft'
   const data = editing ? draft : snapshot ?? draft
   const amount = draftTotal(data.items)
@@ -58,10 +58,10 @@ export function CreatePage({ state, draft, setDraft, snapshot, onReview, onCompl
   return <><Breadcrumb go={go} /><Heading title={state === 'review' ? 'Kiểm tra hóa đơn' : 'Tạo hóa đơn'} subtitle={editing ? 'Chọn gateway và kiểm tra tổng tiền từ mặt hàng.' : state === 'review' ? 'Đối chiếu số tiền, ví Merchant, mạng và gateway.' : notices[state][1]} />
     {notices[state] && <Notice tone={state === 'rejected' ? 'error' : 'info'} title={notices[state][0]}>{notices[state][1]}</Notice>}
     <div className="two-columns">
-      {editing ? <Card className="stack"><h2>Thông tin hóa đơn</h2><Field label="Gateway" value={`${context.gateway} · ${context.network}`} readOnly />
+      {editing ? <Card className="stack"><h2>Thông tin hóa đơn</h2><Field label="Gateway" value={`${currentContext.gateway} · ${currentContext.network}`} readOnly />
         <Field label="Order ID" value={draft.orderId} onChange={e => setDraft({ ...draft, orderId: e.target.value })} />
         {draft.items.map(item => <div className="item-editor" key={item.id}><Field label="Mặt hàng" value={item.name} onChange={e => updateItem(item.id, 'name', e.target.value)} />
-          <Field label="Số lượng" inputMode="decimal" value={item.quantity} onChange={e => updateItem(item.id, 'quantity', e.target.value)} />
+          <p className="muted">Số lượng: 1 acc / dòng</p>
           <Field label="Đơn giá MyUSD" inputMode="decimal" value={item.unitPrice} onChange={e => updateItem(item.id, 'unitPrice', e.target.value)} />
           {draft.items.length > 1 && <Button variant="subtle" onClick={() => setDraft({ ...draft, items: draft.items.filter(row => row.id !== item.id) })}>Xóa dòng</Button>}
         </div>)}
@@ -69,15 +69,15 @@ export function CreatePage({ state, draft, setDraft, snapshot, onReview, onCompl
         <div><Button variant="neutral" onClick={() => setDraft({ ...draft, items: [...draft.items, { ...draft.items[0], id: crypto.randomUUID() }] })}>Thêm mặt hàng</Button></div>
         <p className="muted">Chỉ chỉnh sửa trước khi gửi giao dịch.</p>
         {amount === null && <Notice tone="error" title="Kiểm tra số tiền">Nhập số thập phân hợp lệ; đơn giá tối đa hai chữ số, tổng phải dương và biểu diễn được tới hai chữ số. Không tự làm tròn dữ liệu nhập.</Notice>}
-      </Card> : <DraftSnapshot draft={data} />}
+      </Card> : <DraftSnapshot draft={data} context={currentContext} />}
       <AmountSummary amount={amount ?? '—'}>
         {editing && <Button disabled={!amount || !draft.orderId.trim() || draft.items.some(item => !item.name.trim())} onClick={onReview}>Kiểm tra hóa đơn</Button>}
-        {state === 'review' && <Button onClick={() => go('M02b')}>Ký tạo hóa đơn</Button>}
-        {['signing', 'pending', 'unknown'].includes(state) && <Button variant="neutral" onClick={() => state === 'pending' ? onComplete(data) : go(state === 'signing' ? 'M02c' : 'M02d')}>Kiểm tra trạng thái</Button>}
+        {state === 'review' && <Button disabled={busy} onClick={live ? onSign : () => go('M02b')}>Ký tạo hóa đơn</Button>}
+        {['signing', 'pending', 'unknown'].includes(state) && <Button disabled={busy} variant="neutral" onClick={live ? onComplete : () => state === 'pending' ? onComplete(data) : go(state === 'signing' ? 'M02c' : 'M02d')}>Kiểm tra trạng thái</Button>}
         {!editing && <p className="muted">Link và QR chỉ có sau khi tạo thành công và xác minh đúng invoice.</p>}
         {['review', 'rejected'].includes(state) && <Button variant="neutral" onClick={() => go('M02')}>{state === 'review' ? 'Quay lại chỉnh sửa' : 'Về bản nháp'}</Button>}
-        {state === 'signing' && <Button variant="subtle" onClick={() => go('M02f')}>Từ chối ký (mẫu)</Button>}
-        {!editing && <p className="muted demo-note">Kịch bản mock · Không mở MetaMask, không gửi giao dịch. Kiểm tra trạng thái chỉ chuyển dữ liệu minh họa.</p>}
+        {state === 'signing' && !live && <Button variant="subtle" onClick={() => go('M02f')}>Từ chối ký (mẫu)</Button>}
+        {!editing && <p className="muted demo-note">{live ? 'R snapshot và attempt được lưu trước khi mở MetaMask. Chỉ dữ liệu đã xác minh mới tạo link Checkout.' : 'Kịch bản mock · Không mở MetaMask, không gửi giao dịch. Kiểm tra trạng thái chỉ chuyển dữ liệu minh họa.'}</p>}
       </AmountSummary>
     </div></>
 }

@@ -61,7 +61,9 @@ def confirm_create(store, attempt, *, amount=2900, merchant=M, invoice_id='1'):
 def test_snapshot_validation_before_db_precision_coercion():
     with localcontext() as context:
         context.prec = 2
-        items, total, rate = validated_snapshot('x', [{'name': 'x', 'quantity': '3', 'unit_price': '9007199254740993.01'}], '27021597764222979.03', '25000')
+        items, total, rate = validated_snapshot('x', [
+            {'name': name, 'quantity': '1', 'unit_price': '9007199254740993.01'} for name in ('x', 'y', 'z')
+        ], '27021597764222979.03', '25000')
     assert total == Decimal('27021597764222979.03')
     assert items[0]['unit_price'] == '9007199254740993.01'
     for wrong in ['29.001', 'NaN', 'Infinity', '-1', '0']:
@@ -261,9 +263,76 @@ def test_snapshot_retry_does_not_recapture_exchange_rate(operational_db):
     def rate(*args):
         captured.append(args)
         return '25000' if len(captured) == 1 else '30000'
-    service = OperationalService(operational_db, [(C, G)], validate_quantities=lambda _: True, rate_snapshot=rate)
+    service = OperationalService(operational_db, [(C, G)], validate_quantities=lambda _: True,
+                                 rate_snapshot=rate, check_create=lambda *_: True)
     draft_id = str(uuid4())
-    first = service.save_draft(ACTOR, G, draft_id, 'order', ITEMS, '29.00')
-    again = service.save_draft(ACTOR, G, draft_id, 'order', ITEMS, '29.00')
+    attempt_id = str(uuid4())
+    first = service.prepare_create(ACTOR, G, draft_id, attempt_id, 'order', ITEMS, '29.00')['snapshot']
+    again = service.prepare_create(ACTOR, G, draft_id, attempt_id, 'order', ITEMS, '29.00')['snapshot']
     assert first['exchange_rate'] == again['exchange_rate'] == Decimal('25000.00')
     assert len(captured) == 1
+
+
+def test_prepare_create_rollback_leaves_no_snapshot_when_attempt_insert_fails(operational_db):
+    with operational_db.transaction() as conn:
+        conn.execute('''CREATE FUNCTION fail_prepare() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'forced attempt failure'; END; $$''')
+        conn.execute('''CREATE TRIGGER fail_prepare BEFORE INSERT ON bpg_transaction_attempts
+            FOR EACH ROW EXECUTE FUNCTION fail_prepare()''')
+    with pytest.raises(psycopg.Error):
+        operational_db.prepare_create(ACTOR, G, uuid4(), uuid4(), 'order', ITEMS, '29.00', lambda *_: '25000')
+    with operational_db.transaction() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM bpg_invoice_drafts').fetchone()['n'] == 0
+        assert conn.execute('SELECT count(*) AS n FROM bpg_transaction_attempts').fetchone()['n'] == 0
+
+
+def test_parallel_confirmation_captures_rate_once_and_commits_one_pair(operational_db):
+    draft_id, attempt_id, captures = uuid4(), uuid4(), []
+    def rate(*_):
+        captures.append(True)
+        return '25000'
+    def prepare(_):
+        return operational_db.prepare_create(ACTOR, G, draft_id, attempt_id, 'order', ITEMS, '29.00', rate)
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        results = list(executor.map(prepare, range(3)))
+    assert len(captures) == 1
+    assert all(result['snapshot']['exchange_rate'] == Decimal('25000') for result in results)
+    with operational_db.transaction() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM bpg_invoice_drafts').fetchone()['n'] == 1
+        assert conn.execute('SELECT count(*) AS n FROM bpg_transaction_attempts').fetchone()['n'] == 1
+
+
+def test_edited_snapshot_does_not_replace_inflight_attempt_and_rolls_back(operational_db):
+    first = operational_db.prepare_create(ACTOR, G, uuid4(), uuid4(), 'order', ITEMS, '29.00', lambda *_: '25000')
+    changed = [{'name': 'another acc', 'quantity': '1', 'unit_price': '30.00'}]
+    with pytest.raises(OperationalConflict):
+        operational_db.prepare_create(ACTOR, G, uuid4(), uuid4(), 'order', changed, '30.00', lambda *_: '26000')
+    with operational_db.transaction() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM bpg_invoice_drafts').fetchone()['n'] == 1
+    assert operational_db.get_draft(ACTOR, first['snapshot']['draft_id'])['exchange_rate'] == Decimal('25000')
+
+
+def test_wallet_report_never_releases_resend_guard_or_overwrites_chain_evidence(operational_db):
+    attempt = create_attempt(operational_db)
+    report = operational_db.report_wallet_rejection(ACTOR, attempt['attempt_id'])
+    assert report['status'] == 'Unknown'
+    assert report['error_category'] == 'wallet_rejected_unverified'
+    with pytest.raises(OperationalConflict):
+        create_attempt(operational_db, draft=operational_db.get_draft(ACTOR, attempt['draft_id']))
+    with pytest.raises(OperationalForbidden):
+        operational_db.report_wallet_rejection(Principal(U, C), attempt['attempt_id'])
+    operational_db.attach_hash(ACTOR, attempt['attempt_id'], H)
+    with pytest.raises(OperationalConflict):
+        operational_db.report_wallet_rejection(ACTOR, attempt['attempt_id'])
+
+
+def test_unresolved_recovery_list_is_scoped_to_wallet_chain_gateway(operational_db):
+    own=create_attempt(operational_db)
+    other=Principal(U,C)
+    draft=operational_db.save_draft(other,G,uuid4(),'another',ITEMS,'29.00','25000.00')
+    operational_db.begin_attempt(other,G,uuid4(),'create',draft_id=draft['draft_id'])
+    assert [row['attempt_id'] for row in operational_db.unresolved_attempts(ACTOR,G)] == [own['attempt_id']]
+    assert operational_db.unresolved_attempts(ACTOR,'0x'+'dd'*20) == []
+    assert operational_db.unresolved_attempts(Principal(M,31337),G) == []
+    confirm_create(operational_db,own)
+    assert operational_db.unresolved_attempts(ACTOR,G) == []

@@ -8,6 +8,7 @@ from .operations_models import (
 )
 from .services.refresh_policy import AttemptStatus, Operation, plan_refresh
 from .services.invoice_reader import InvoiceStatus
+from .invoice_policy import validate_quantities as quantity_policy, configured_rate, reference_vnd
 
 
 class OperationsNotConfigured(Exception):
@@ -22,7 +23,7 @@ def observation_payload(observation):
 
 class OperationalService:
     def __init__(self, store, gateways, *, read_invoice=None, verify_receipt=None,
-                 validate_quantities=None, rate_snapshot=None, check_create=None):
+                 validate_quantities=quantity_policy, rate_snapshot=configured_rate, check_create=None):
         self.store = store
         self.gateways = {(chain, address(gateway)) for chain, gateway in gateways}
         self.read_invoice = read_invoice
@@ -48,25 +49,41 @@ class OperationalService:
         return observed
 
     def save_draft(self, principal, gateway, draft_id, order_id, items, total):
+        # The old write route must not capture R during ordinary draft editing.
+        raise OperationsNotConfigured('Confirm with prepare-create to persist snapshot and attempt atomically')
+
+    def prepare_create(self, principal, gateway, draft_id, attempt_id, order_id, items, total):
         gateway = self._gateway(principal, gateway)
-        # Quantity rules and capture of R are not invented here. Both are server adapters.
         if self.validate_quantities is None or self.rate_snapshot is None:
             raise OperationsNotConfigured('Quantity policy and approved R snapshot provider are required')
         if self.validate_quantities(items) is not True:
             raise ValueError('Items do not satisfy the configured quantity policy')
+        draft_id, attempt_id = uuid_value(draft_id), uuid_value(attempt_id)
+        # Read-only preflight outside the short DB transaction. A persisted attempt
+        # can be replayed even when chain lookup now finds its successful invoice.
         try:
-            previous = self.store.get_draft(principal, draft_id)
+            self.store.get_attempt(principal, attempt_id)
         except OperationalNotFound:
-            rate = self.rate_snapshot(principal, gateway, uuid_value(draft_id))
-        else:
-            # An idempotent retry must not recapture a new R for the old snapshot.
-            rate = format(previous['exchange_rate'], '.2f')
-        return self.store.save_draft(principal, gateway, draft_id, order_id, items, total, rate)
+            if self.check_create is None:
+                raise OperationsNotConfigured('Create lookup/preflight adapter is not configured')
+            candidate = {'draft_id': draft_id, 'chain_id': principal.chain_id, 'gateway_address': gateway,
+                         'merchant_address': principal.wallet, 'order_id': order_id}
+            if self.check_create(principal, candidate) is not True:
+                raise OperationalConflict('Create needs reconciliation or preflight')
+        prepared = self.store.prepare_create(principal, gateway, draft_id, attempt_id, order_id,
+                                             items, total, self.rate_snapshot)
+        snapshot = prepared['snapshot']
+        return {**prepared, 'reference_vnd': reference_vnd(format(snapshot['total_amount'], '.2f'),
+                                                          format(snapshot['exchange_rate'], '.2f'))}
 
     def get_draft(self, principal, draft_id):
         row = self.store.get_draft(principal, draft_id)
         self._gateway(principal, row['gateway_address'])
         return row
+
+    def draft_reference_vnd(self, principal, draft_id):
+        row = self.get_draft(principal, draft_id)
+        return reference_vnd(format(row['total_amount'], '.2f'), format(row['exchange_rate'], '.2f'))
 
     def begin_attempt(self, principal, gateway, attempt_id, operation, *, draft_id=None, invoice_id=None):
         gateway = self._gateway(principal, gateway)
@@ -117,6 +134,15 @@ class OperationalService:
             has_invoice_reference=row['invoice_id'] is not None, has_transaction_hash=row['tx_hash'] is not None)
         return {'attempt': row, 'decision': asdict(decision),
                 'chain_observation': observation_payload(observation) if observation else None}
+
+    def unresolved_attempts(self, principal, gateway):
+        gateway = self._gateway(principal, gateway)
+        return self.store.unresolved_attempts(principal, gateway)
+
+    def report_wallet_rejection(self, principal, attempt_id):
+        row = self.store.get_attempt(principal, attempt_id)
+        self._gateway(principal, row['gateway_address'])
+        return self.store.report_wallet_rejection(principal, attempt_id)
 
     def reconcile(self, principal, attempt_id):
         """Internal worker hook; no public API accepts receipt/status fields."""
