@@ -8,7 +8,9 @@ from web3.datastructures import AttributeDict
 from web3.exceptions import BlockNotFound, TransactionNotFound
 
 from app.main import app, payment_verifier
-from app.payment_verification import InvalidPaymentHistory, NoMatchingPayment, PaymentConfigurationError, PaymentVerifier
+from app.payment_verification import (
+    InvalidPaymentHistory, NoMatchingPayment, PaymentConfigurationError, PaymentRangeUnavailable, PaymentVerifier,
+)
 
 
 GATEWAY = Web3.to_checksum_address('0x' + '11' * 20)
@@ -110,6 +112,27 @@ def test_scan_yields_only_verified_matching_logs(deployment, monkeypatch):
 
     assert list(verifier.scan(16, 17)) == [verifier.verify(TX, '7')]
     read_logs.assert_called_once_with(from_block=16, to_block=17)
+
+
+def test_checkpoint_scan_refuses_to_skip_an_unconfirmed_event(deployment, monkeypatch):
+    verifier, receipt = deployment
+    log = verifier.event.process_log(AttributeDict.recursive(receipt['logs'][0]))
+    monkeypatch.setattr(verifier.event, 'get_logs', lambda **_: [log])
+    verifier.web3.eth.get_transaction_receipt.side_effect = TransactionNotFound('not ready')
+    with pytest.raises(PaymentRangeUnavailable):
+        list(verifier.scan(16, 17, require_complete=True))
+
+
+def test_checkpoint_scan_binds_indirect_payment_to_exact_gateway_log(deployment, monkeypatch):
+    verifier, receipt = deployment
+    receipt['to'] = OTHER
+    log = verifier.event.process_log(AttributeDict.recursive(receipt['logs'][0]))
+    monkeypatch.setattr(verifier.event, 'get_logs', lambda **_: [log])
+    proof, = verifier.scan(16, 17, require_complete=True)
+    assert proof['gateway_address'] == GATEWAY and proof['log_index'] == log.logIndex
+    receipt['logs'][0]['logIndex'] += 1
+    with pytest.raises(PaymentRangeUnavailable):
+        list(verifier.scan(16, 17, require_complete=True))
 
 
 def test_route_reports_verification_rejection_and_invalid_hash(deployment):

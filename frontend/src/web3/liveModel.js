@@ -4,7 +4,8 @@ import { getAddress } from 'ethers'
 export function displayError(error) {
   const known = {
     auth_required: 'Ví đã kết nối nhưng chưa có phiên SIWE hợp lệ. Chưa thể thực hiện thao tác riêng tư.',
-    session_mismatch: 'Phiên xác thực không khớp ví/mạng. Kiểm tra lại phiên ví.',
+    session_mismatch: 'Phiên xác thực không khớp ví/mạng. Hãy ký đăng nhập bằng ví hiện tại.',
+    ACTION_REJECTED: 'Bạn đã từ chối ký trong MetaMask.',
     missing_wallet: 'Không tìm thấy MetaMask. Hãy cài hoặc mở ví để tiếp tục.',
     network_mismatch: 'Ví chưa ở Ethereum Sepolia. Chuyển mạng trong ví và kết nối lại.',
     invoice_not_found: 'Invoice không tồn tại trên Gateway này.',
@@ -13,8 +14,7 @@ export function displayError(error) {
     unresolved: 'Còn attempt chưa rõ kết quả. Kiểm tra trạng thái, không gửi lại.',
     invalid_invoice: 'Nhập invoice ID số nguyên dương hợp lệ.',
   }
-  return known[error?.code] || (error?.message === 'Cần phiên SIWE hợp lệ từ EPIC-04.' ? known.auth_required
-    : 'Chưa hoàn tất thao tác. Kiểm tra kết nối/phiên ví và đọc lại; giữ attempt để phục hồi.')
+  return known[error?.code] || 'Chưa hoàn tất thao tác. Kiểm tra kết nối/phiên ví và đọc lại; giữ attempt để phục hồi.'
 }
 
 export function recoveryState(reference, attempt) {

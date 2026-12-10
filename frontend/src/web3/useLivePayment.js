@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
-import { createLiveApi, manifest } from './liveApi.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createLiveApi, manifest, signOut } from './liveApi.js'
 import { referenceCache } from './liveContext.js'
 import { displayError, recoveryState } from './liveModel.js'
 
-export function useLivePayment() {
+export function useLivePayment({ onVerifiedCreate } = {}) {
   const [wallet,setWallet] = useState(null), [authenticated,setAuthenticated] = useState(false)
+  const [sessionExpiry,setSessionExpiry] = useState(null)
   const [view,setView] = useState(null), [snapshot,setSnapshot] = useState(null)
   const [invoices,setInvoices] = useState([]), [unresolved,setUnresolved] = useState([])
   const [reference,setReference] = useState(null), [attempt,setAttempt] = useState(null)
@@ -12,6 +13,41 @@ export function useLivePayment() {
   const [busy,setBusy] = useState(false), [message,setMessage] = useState(null)
   const generation = useRef(0), lock = useRef(false), walletRef = useRef(null)
   const selected = useRef(null)
+  const sessionVersion = useRef(0)
+  const clearSession = useCallback(() => {
+    sessionVersion.current++
+    setAuthenticated(false); setSessionExpiry(null); setInvoices([]); setUnresolved([])
+    setSnapshot(null); setReference(null); setAttempt(null)
+  }, [])
+  const withDocumentSession = useCallback(async action => {
+    const address = walletRef.current
+    if (!authenticated || !address) return
+    const version = sessionVersion.current, epoch = generation.current
+    const current = () => version === sessionVersion.current && epoch === generation.current
+    try {
+      await createLiveApi().session(address)
+      if (!current()) return
+      const result = await action(address)
+      if (current()) return result
+    } catch (error) {
+      if (!current()) return
+      if (error.status === 401 || error.code === 'session_mismatch') {
+        clearSession()
+        setMessage(displayError({ code: 'auth_required' }))
+      }
+      throw error
+    }
+  }, [authenticated, clearSession])
+  function acceptSession(session) {
+    setAuthenticated(true)
+    setSessionExpiry(session.expires_at ? Date.parse(session.expires_at) : null)
+  }
+  function acceptAttempt(row) {
+    setAttempt(row)
+    if (row.operation === 'create' && row.status === 'Success' && row.invoice_id) {
+      onVerifiedCreate?.(row)
+    }
+  }
   function cache() { return referenceCache(manifest,localStorage) }
   async function run(action) {
     if (lock.current) return
@@ -20,40 +56,73 @@ export function useLivePayment() {
     const current = () => epoch === generation.current
     try { return await action(current) }
     catch (error) { if (current()) {
-      if(error.status===401||['auth_required','session_mismatch'].includes(error.code)) { setAuthenticated(false); setInvoices([]); setUnresolved([]); setSnapshot(null) }
+      if(error.status===401||['auth_required','session_mismatch'].includes(error.code)) clearSession()
       setMessage(displayError(error))
     } }
     finally { if (current()) { lock.current=false; setBusy(false) } }
   }
   useEffect(() => {
     function reset() {
+      if (!walletRef.current) return
+      void signOut().catch(() => {})
       generation.current++; lock.current=false; walletRef.current=null; selected.current=null
-      setWallet(null); setAuthenticated(false); setView(null); setSnapshot(null); setInvoices([]); setUnresolved([])
-      setReference(null); setAttempt(null); setBusy(false); setMessage('Ví/mạng đã thay đổi. Kết nối lại và đọc dữ liệu mới; không kế thừa phiên cũ.')
+      clearSession()
+      setWallet(null); setView(null); setBusy(false); setMessage('Ví/mạng đã thay đổi. Kết nối lại và đọc dữ liệu mới; không kế thừa phiên cũ.')
       setNfts(null)
     }
     const provider = window.ethereum
     provider?.on?.('accountsChanged',reset); provider?.on?.('chainChanged',reset)
     const invalidate = () => { generation.current++; lock.current=false }
     return () => { invalidate(); provider?.removeListener?.('accountsChanged',reset); provider?.removeListener?.('chainChanged',reset) }
-  },[])
+  },[clearSession])
+  useEffect(() => {
+    if (!Number.isFinite(sessionExpiry)) return
+    const timer = setTimeout(() => {
+      generation.current++; lock.current=false; setBusy(false)
+      clearSession()
+      setMessage('Phiên SIWE đã hết hạn. Hãy ký đăng nhập lại.')
+    }, Math.max(0, sessionExpiry - Date.now()))
+    return () => clearTimeout(timer)
+  }, [clearSession, sessionExpiry])
 
   async function connect() {
     return run(async current => {
       const api = createLiveApi(), address = await api.wallet(true)
       const balance = await api.provider.getBalance(address)
       if (!current()) return
-      walletRef.current=address; setWallet({ address,ethWei:balance.toString() }); setAuthenticated(false)
-      setInvoices([]); setUnresolved([]); setSnapshot(null); setAttempt(null); setView(null)
+      if (await api.wallet() !== address) throw Object.assign(Error(), { code: 'session_mismatch' })
+      if (!current()) return
+      walletRef.current=address; setWallet({ address,ethWei:balance.toString() }); clearSession()
+      setView(null)
       setNfts(null)
       setReference(cache().read(address))
       try {
-        await api.session(address)
+        const session = await api.session(address)
         if (!current()) return
-        setAuthenticated(true)
+        acceptSession(session)
         const rows = await api.merchant(address)
         if (current()) { setInvoices(rows.invoices); setUnresolved(rows.unresolved) }
-      } catch (error) { if (current()) { if(error.status===401)setAuthenticated(false); setMessage(displayError(error)) } }
+      } catch (error) { if (current() && error.status !== 401) setMessage(displayError(error)) }
+    })
+  }
+
+  async function authenticate() {
+    return run(async current => {
+      const api = createLiveApi(), address = walletRef.current
+      if (!address) return
+      const session = await api.signIn(address, current)
+      if (!current()) return
+      acceptSession(session)
+      setReference(cache().read(address))
+      const rows = await api.merchant(address)
+      if (current()) { setInvoices(rows.invoices); setUnresolved(rows.unresolved) }
+    })
+  }
+
+  async function logout() {
+    return run(async () => {
+      clearSession()
+      await signOut()
     })
   }
 
@@ -82,9 +151,9 @@ export function useLivePayment() {
   async function readMerchant() {
     return run(async current => {
       const api = createLiveApi(), address = walletRef.current
-      await api.session(address)
+      const session = await api.session(address)
       const result = await api.merchant(address)
-      if (current()) { setAuthenticated(true); setInvoices(result.invoices); setUnresolved(result.unresolved) }
+      if (current()) { acceptSession(session); setInvoices(result.invoices); setUnresolved(result.unresolved) }
     })
   }
 
@@ -100,7 +169,7 @@ export function useLivePayment() {
         total:draft?.total,confirmedPaidRaw:view?.quote?.paidRaw })
       if (!current()) return
       const row=result.attempt??result
-      setAttempt(row); setView(null)
+      acceptAttempt(row); setView(null)
       if (['Success','Failed'].includes(row.status)) { cache().clear(address); setReference(null) }
       if (result.status==='allowance_sufficient') setMessage('Allowance đã đủ. Đọc lại quote trước Pay.')
       if (row.invoice_id) {
@@ -127,7 +196,7 @@ export function useLivePayment() {
       const result=await api.transactions(()=>{}).refresh(ref,address)
       if (!current()) return
       const row=result.attempt??result
-      setAttempt(row)
+      acceptAttempt(row)
       const state=recoveryState(ref,row)
       if(state.terminal) { cache().clear(address); setReference(null) }
       else { cache().save(ref); setReference(ref) }
@@ -151,5 +220,5 @@ export function useLivePayment() {
     return run(async current=>{const result=await createLiveApi().nfts(walletRef.current,current);if(current())setNfts(result)})
   }
   return { wallet,authenticated,view,snapshot,invoices,unresolved,reference,attempt,busy,message,nfts,
-    connect,readInvoice,readMerchant,transact,recover,chooseAttempt,clearInvoice,readNfts }
+    connect,authenticate,logout,withDocumentSession,readInvoice,readMerchant,transact,recover,chooseAttempt,clearInvoice,readNfts }
 }

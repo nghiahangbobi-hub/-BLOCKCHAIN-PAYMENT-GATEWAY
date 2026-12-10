@@ -79,6 +79,37 @@ def test_conflicting_payment_rolls_back_full_batch(database, proof):
     assert rows(database) == [('invoice-7', None)]
 
 
+def test_checkpoint_survives_restart_and_only_one_parallel_scan_commits(database, proof):
+    key = (proof['chain_id'], proof['gateway_address'])
+    assert database.checkpoint(*key) is None
+    start = database.checkpoint(*key, from_block=40)
+    assert (start.start_block, start.next_block, start.last_block_hash) == (40, 40, None)
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        results = list(executor.map(lambda _: database.commit_range(start, 42, proof['block_hash'], [proof]), range(3)))
+    assert results.count([proof]) == 1 and results.count(None) == 2
+    restarted = PaymentStore(database.database_url)
+    resume = restarted.checkpoint(*key, from_block=99)
+    assert (resume.start_block, resume.next_block, resume.last_block_hash) == (40, 43, proof['block_hash'])
+    end_hash = '0x' + 'dd' * 32
+    assert restarted.commit_range(resume, 45, end_hash, []) == []
+    assert restarted.checkpoint(*key).next_block == 46
+    assert restarted.checkpoint(proof['chain_id'], '0x' + 'ee' * 20) is None
+    assert rows(restarted) == [('invoice-7', None)]
+
+
+def test_failed_range_rolls_back_both_new_payments_and_checkpoint(database, proof):
+    checkpoint = database.checkpoint(proof['chain_id'], proof['gateway_address'], from_block=42)
+    assert database.record_batch([proof]) == [proof]
+    new = dict(proof, invoice_id='invoice-8', log_index=4)
+    conflict = dict(proof, tx_hash='0x' + 'dd' * 32)
+    with pytest.raises(PaymentEvidenceConflict):
+        database.commit_range(checkpoint, 42, proof['block_hash'], [new, conflict])
+    assert database.checkpoint(proof['chain_id'], proof['gateway_address']) == checkpoint
+    assert rows(database) == [('invoice-7', None)]
+    assert database.commit_range(checkpoint, 42, proof['block_hash'], [proof, new]) == [new]
+    assert database.checkpoint(proof['chain_id'], proof['gateway_address']).next_block == 43
+
+
 def test_history_can_be_filled_once_without_another_new_payment(database, proof):
     assert database.record_batch([proof]) == [proof]
     history = {'original_base_units': '900719925474099301', 'paid_base_units': '900719925474099301'}

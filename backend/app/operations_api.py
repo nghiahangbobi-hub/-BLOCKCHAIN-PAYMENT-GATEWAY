@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict
 from requests.exceptions import RequestException, Timeout
@@ -58,8 +58,12 @@ def build_operations_router(*, auth_dependency, service_dependency):
         return value
 
     @router.get('/session')
-    def session(actor=Depends(principal)):
-        return {'wallet': actor.wallet, 'chain_id': actor.chain_id}
+    def session(request: Request, actor=Depends(principal)):
+        payload = {'wallet': actor.wallet, 'chain_id': actor.chain_id}
+        expires_at = getattr(request.state, 'wallet_session_expires_at', None)
+        if expires_at:
+            payload['expires_at'] = expires_at
+        return payload
 
     def invoke(action):
         try:
