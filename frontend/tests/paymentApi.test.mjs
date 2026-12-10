@@ -148,6 +148,15 @@ test('bad config/input and cancelled calls never make network requests', async (
   assert.equal(state.calls.length, 0)
 })
 
+test('a Hardhat invoice is bound to the local API and chain 31337', async () => {
+  const { args, state, manifest } = fixture()
+  const local = { ...manifest, environment: 'local-simulation', network: 'hardhatMainnet', chainId: 31337 }
+  const api = createPaymentApi({ ...args, manifest: local, baseUrl: 'http://127.0.0.1:5175/api' })
+  await assert.rejects(api.readInvoice('1'), code('identity_mismatch'))
+  state.invoice.chain_id = 31337
+  assert.equal((await api.readInvoice('1')).chainId, 31337)
+})
+
 test('read integration returns synchronizing rather than choosing a conflicting API/chain status', async () => {
   const { args, state } = fixture()
   const integration = createReadIntegration(args)

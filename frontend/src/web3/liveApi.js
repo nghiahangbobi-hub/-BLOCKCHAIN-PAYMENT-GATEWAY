@@ -1,10 +1,12 @@
 import { BrowserProvider, Contract, getAddress } from 'ethers'
-import manifest from '../../../contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json'
+import manifest from '#gamevault-manifest'
+import { createPaymentApi } from '../services/paymentApi.js'
 import { createReadIntegration } from './readIntegration.js'
 import { createTransactions, operationsClient } from './transactions.js'
 import { quoteView,walletData } from './liveModel.js'
 
 export { manifest }
+export const networkName = manifest.environment === 'local-simulation' ? 'Hardhat Local' : 'Sepolia'
 const fail = code => { throw Object.assign(Error(code),{ code }) }
 const auth = operationsClient({ base: '/api/auth' })
 let sessionChange = Promise.resolve()
@@ -19,6 +21,10 @@ export function signOut() {
   return changeSession(() => auth('logout', {}))
 }
 
+export function readPublicInvoice(id) {
+  return createPaymentApi({ manifest, baseUrl: new URL('/api/', window.location.origin).href }).readInvoice(id)
+}
+
 export function createLiveApi(ethereum = window.ethereum) {
   if (!ethereum) fail('missing_wallet')
   const provider = new BrowserProvider(ethereum)
@@ -26,9 +32,19 @@ export function createLiveApi(ethereum = window.ethereum) {
   const read = createReadIntegration({ manifest, provider, apiBaseUrl: new URL('/api/',window.location.origin).href })
   const contract = name => new Contract(manifest.contracts[name].address,manifest.contracts[name].abi,provider)
   async function wallet(request = false) {
-    const accounts = await provider.send(request ? 'eth_requestAccounts':'eth_accounts',[])
+    let accounts
+    try {
+      accounts = await provider.send(request ? 'eth_requestAccounts':'eth_accounts',[])
+    } catch (error) {
+      if (!request) throw error
+      const code = error?.info?.error?.code ?? error?.error?.code ?? error?.code
+      if (Number(code) === -32002) fail('wallet_request_pending')
+      if (Number(code) === 4001 || code === 'ACTION_REJECTED') fail('wallet_connection_rejected')
+      fail('wallet_connection_failed')
+    }
     if (!accounts.length) fail('missing_wallet')
-    if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) fail('network_mismatch')
+    const network = await provider.getNetwork().catch(() => fail('wallet_rpc_unavailable'))
+    if (network.chainId !== BigInt(manifest.chainId)) fail('network_mismatch')
     return getAddress(accounts[0])
   }
   async function session(address) {

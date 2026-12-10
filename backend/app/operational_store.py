@@ -14,6 +14,14 @@ from .operations_models import (
 )
 
 
+CREATE_CANCELLED = 'create_cancelled_before_hash'
+
+
+def can_cancel_create(row):
+    return (row['operation'] == 'create' and row['tx_hash'] is None and row['invoice_id'] is None
+            and row['status'] == 'Unknown' and row['error_category'] == 'wallet_rejected_unverified')
+
+
 class OperationalStore:
     def __init__(self, database_url):
         self.database_url = database_url
@@ -61,7 +69,7 @@ class OperationalStore:
         with self._connection(_conn) as conn:
             conn.execute('''INSERT INTO bpg_invoice_drafts
                 (draft_id,chain_id,gateway_address,merchant_address,order_id,items,total_amount,exchange_rate)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (draft_id) DO NOTHING''', values)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''', values)
             row = conn.execute('SELECT * FROM bpg_invoice_drafts WHERE draft_id=%s', (draft_id,)).fetchone()
             self._owned(row, principal)
             expected = (gateway, order_id, items, total, rate)
@@ -194,6 +202,23 @@ class OperationalStore:
             return conn.execute('''UPDATE bpg_transaction_attempts SET status='Unknown',
                 error_category='wallet_rejected_unverified',updated_at=now()
                 WHERE attempt_id=%s RETURNING *''', (row['attempt_id'],)).fetchone()
+
+    def cancel_rejected_create(self, principal, attempt_id):
+        """Called after the service has checked the order on the configured Gateway."""
+        with self.transaction() as conn:
+            row = self._locked_attempt(conn, principal, attempt_id)
+            if row['status'] == 'Rejected' and row['error_category'] == CREATE_CANCELLED:
+                return row
+            if not can_cancel_create(row):
+                raise OperationalConflict('Create attempt is not cancellable')
+            indexed = conn.execute('''SELECT 1 FROM bpg_invoice_index AS i JOIN bpg_invoice_drafts AS d
+                USING (chain_id, gateway_address, merchant_address, order_id)
+                WHERE d.draft_id=%s''', (row['draft_id'],)).fetchone()
+            if indexed:
+                raise OperationalConflict('This order already has an indexed invoice')
+            return conn.execute('''UPDATE bpg_transaction_attempts SET status='Rejected',
+                error_category=%s,updated_at=now() WHERE attempt_id=%s RETURNING *''',
+                (CREATE_CANCELLED, row['attempt_id'])).fetchone()
 
     def resolve_attempt(self, principal, attempt_id, resolution):
         """Worker/service entry only. No HTTP endpoint accepts this evidence object."""

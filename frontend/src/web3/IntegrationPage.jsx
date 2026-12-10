@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrowserProvider, Contract } from 'ethers'
-import manifest from '../../../contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json'
+import { manifest, networkName } from './liveApi.js'
 import { createInvoiceReader } from './invoiceAdapter.js'
 import { rawToMyusd } from './money.js'
 import { Button, Card, Heading, KeyValue, Notice } from '../merchant/components.jsx'
@@ -39,7 +39,7 @@ export default function IntegrationPage({ role = 'all' }) {
       const provider = new BrowserProvider(window.ethereum)
       const accounts = await provider.send(read ? 'eth_accounts' : 'eth_requestAccounts', [])
       if (!accounts.length) throw Error('Hãy kết nối ví trước.')
-      if ((await provider.getNetwork()).chainId !== 11155111n) throw Error('Chọn Ethereum Sepolia trong MetaMask.')
+      if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) throw Error(`Chọn ${networkName} trong MetaMask.`)
       const reader = createInvoiceReader({ manifest, provider })
       if (read) {
         const result = await reader.readInvoice(invoiceId)
@@ -53,7 +53,7 @@ export default function IntegrationPage({ role = 'all' }) {
       }
     } catch (error) {
       if (epoch === generation.current) setMessage(error?.code === 'invoice_not_found' ? 'Invoice không tồn tại.'
-        : ['Cần cài MetaMask để tiếp tục.', 'Hãy kết nối ví trước.', 'Chọn Ethereum Sepolia trong MetaMask.'].includes(error.message)
+        : ['Cần cài MetaMask để tiếp tục.', 'Hãy kết nối ví trước.', `Chọn ${networkName} trong MetaMask.`].includes(error.message)
           ? error.message : 'Không đọc được dữ liệu hoặc yêu cầu bị từ chối. Kiểm tra ví, mạng và thử đọc lại.')
     } finally { if (epoch === generation.current) setBusy(false) }
   }
@@ -99,7 +99,7 @@ export default function IntegrationPage({ role = 'all' }) {
     finally { if (epoch === generation.current) setBusy(false) }
   }
   const checkout = invoice && invoiceLink(manifest, invoice.invoiceId)
-  return <section className="main-content"><Heading title={role === 'merchant' ? 'Hóa đơn Merchant · Sepolia' : role === 'customer' ? 'Thanh toán hóa đơn · Sepolia' : 'Kiểm tra tích hợp Sepolia'} subtitle="Dữ liệu chain thực · Chỉ ký khi bạn nhấn thao tác và xác nhận MetaMask." />
+  return <section className="main-content"><Heading title={`${role === 'merchant' ? 'Hóa đơn Merchant' : role === 'customer' ? 'Thanh toán hóa đơn' : 'Kiểm tra tích hợp'} · ${networkName}`} subtitle="Chỉ ký khi bạn nhấn thao tác và xác nhận MetaMask." />
     <Card className="stack"><KeyValue label="Gateway" value={manifest.contracts.PaymentGateway.address} />
       <KeyValue label="Deployment" value={`${manifest.version} · chain ${manifest.chainId}`} />
       <Button disabled={busy} onClick={() => action(false)}>Kết nối MetaMask / đọc số dư</Button>

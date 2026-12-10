@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Field, KeyValue, Notice } from '../merchant/components.jsx'
-import { getDocument, invoiceDocumentPath, putDocument } from './documentApi.js'
+import { Button, Card, Field, KeyValue, Modal, Notice } from '../merchant/components.jsx'
+import { getDocument, getPublicMerchantProfile, invoiceDocumentPath, putDocument } from './documentApi.js'
 
 function errorText(error, missing) {
   if (error.status === 403) return 'Ví hiện tại không có quyền xem tài liệu này.'
@@ -29,14 +29,32 @@ function useDocument(readPrivate, path) {
   return { result: result?.requestKey === requestKey ? result : null, reload }
 }
 
+export function PublicMerchantProfile({ merchant }) {
+  const [storeName, setStoreName] = useState(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    getPublicMerchantProfile(merchant, controller.signal).then(name => {
+      if (!controller.signal.aborted) setStoreName(name)
+    }).catch(() => {
+      // Public profile is optional. Checkout retains the verified wallet address.
+    })
+    return () => controller.abort()
+  }, [merchant])
+
+  return storeName && <KeyValue label="Tên cửa hàng" value={storeName}/>
+}
+
 export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, autoUpload = false }) {
   const path = invoiceDocumentPath(invoice)
   const { result, reload } = useDocument(readPrivate, path)
   const [uploadRevision, setUploadRevision] = useState(autoUpload ? 1 : 0)
   const [uploadResult, setUploadResult] = useState(null)
-  const [download, setDownload] = useState({ busy: false, error: null })
-  const pendingDownload = useRef(null)
-  useEffect(() => () => pendingDownload.current?.abort(), [])
+  const [pdfRequest, setPdfRequest] = useState({ action: null, error: null })
+  const [preview, setPreview] = useState(null)
+  const pendingPdf = useRef(null)
+  useEffect(() => () => pendingPdf.current?.abort(), [])
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+  const filename = `receipt-${invoice.invoice_id}.pdf`
 
   useEffect(() => {
     if (!canUpload || !uploadRevision) return
@@ -52,26 +70,30 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
     return () => controller.abort()
   }, [canUpload, path, readPrivate, reload, uploadRevision])
 
-  async function downloadReceipt() {
-    if (pendingDownload.current) return
+  async function openReceipt(action) {
+    if (pendingPdf.current) return
     const controller = new AbortController()
-    pendingDownload.current = controller
-    setDownload({ busy: true, error: null })
+    pendingPdf.current = controller
+    setPdfRequest({ action, error: null })
     try {
       const receipt = invoiceDocumentPath(invoice, 'receipts')
       const blob = await readPrivate(wallet => getDocument(`${receipt}/pdf`, wallet, controller.signal, { pdf: true }))
       if (!blob || controller.signal.aborted) return
       const url = URL.createObjectURL(blob)
+      if (action === 'preview') {
+        setPreview(url)
+        return
+      }
       const link = document.createElement('a')
       link.href = url
-      link.download = `receipt-${invoice.invoice_id}.pdf`
+      link.download = filename
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (error) {
-      if (!controller.signal.aborted) setDownload({ busy: false, error })
+      if (!controller.signal.aborted) setPdfRequest({ action: null, error })
     } finally {
-      pendingDownload.current = null
-      if (!controller.signal.aborted) setDownload(state => ({ ...state, busy: false }))
+      pendingPdf.current = null
+      if (!controller.signal.aborted) setPdfRequest(state => ({ ...state, action: null }))
     }
   }
 
@@ -104,9 +126,21 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
         {latestUpload?.error ? 'Thử tải lên lại' : 'Tải lên hóa đơn JSON'}
       </Button>}
       <Button variant="neutral" disabled={!result || uploading} onClick={reload}>Đọc lại hóa đơn JSON</Button>
-      <Button disabled={download.busy} onClick={downloadReceipt}>{download.busy ? 'Đang tải PDF…' : 'Tải biên lai PDF'}</Button>
+      <Button variant="neutral" disabled={!!pdfRequest.action} onClick={() => openReceipt('preview')}>
+        {pdfRequest.action === 'preview' ? 'Đang mở PDF…' : 'Xem biên lai PDF'}
+      </Button>
+      <Button disabled={!!pdfRequest.action} onClick={() => openReceipt('download')}>
+        {pdfRequest.action === 'download' ? 'Đang tải PDF…' : 'Tải biên lai PDF'}
+      </Button>
     </div>
-    {download.error && <Notice tone="error" title={errorText(download.error, 'Biên lai chưa sẵn sàng.')}/>}
+    {pdfRequest.error && <Notice tone="error" title={errorText(pdfRequest.error, 'Biên lai chưa sẵn sàng.')}/>}
+    {preview && <Modal className="receipt-preview" title={`Biên lai hóa đơn #${invoice.invoice_id}`} onClose={() => setPreview(null)}>
+      <div className="receipt-preview-actions">
+        <a className="button button--primary" href={preview} download={filename}>Tải PDF</a>
+        <Button variant="neutral" onClick={() => setPreview(null)}>Đóng PDF</Button>
+      </div>
+      <iframe src={preview} title="Nội dung biên lai PDF"/>
+    </Modal>}
   </Card>
 }
 

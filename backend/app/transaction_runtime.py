@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from web3 import Web3
 
+from .gateway import configured_rpc_url
 from .gateway_adapter import GatewayAdapter, build_operational_service
 from .operational_store import OperationalStore
 from .operations_api import build_operations_router
@@ -27,11 +28,11 @@ async def wallet_principal(request: Request, response: Response):
 
 
 def operational_service():
-    required = ('SEPOLIA_RPC_URL', 'PAYMENT_DEPLOYMENT_MANIFEST', 'PAYMENT_DATABASE_URL')
+    required = ('PAYMENT_DEPLOYMENT_MANIFEST', 'PAYMENT_DATABASE_URL')
     if any(not os.getenv(name) for name in required):
         raise HTTPException(503, 'Operational runtime configuration is incomplete')
     try:
-        web3 = Web3(Web3.HTTPProvider(os.environ['SEPOLIA_RPC_URL'], request_kwargs={'timeout': 15}))
+        web3 = Web3(Web3.HTTPProvider(configured_rpc_url(), request_kwargs={'timeout': 15}))
         adapter = GatewayAdapter.from_file(web3, os.environ['PAYMENT_DEPLOYMENT_MANIFEST'])
         return build_operational_service(OperationalStore(os.environ['PAYMENT_DATABASE_URL']), adapter)
     except Exception:

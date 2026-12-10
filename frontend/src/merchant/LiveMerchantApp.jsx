@@ -3,7 +3,7 @@ import { Button,Card,Field,Heading,KeyValue,InvoiceIdentity,AmountSummary,Produc
 import { CreatePage } from './pages.jsx'
 import { newDraft } from './mockData.js'
 import { draftTotal } from './scenarios.js'
-import { manifest } from '../web3/liveApi.js'
+import { manifest, networkName } from '../web3/liveApi.js'
 import { useLivePayment } from '../web3/useLivePayment.js'
 import { invoiceView } from '../web3/liveModel.js'
 import { invoiceLink } from '../web3/liveContext.js'
@@ -20,7 +20,7 @@ export default function LiveMerchantApp() {
   const [documentInvoice,setDocumentInvoice]=useState(null)
   const observation=payment.view?.invoice
   const invoice=observation ? invoiceView(observation,manifest) : null
-  const context={ network:'Sepolia',gateway:manifest.contracts.PaymentGateway.address,merchant:payment.wallet?.address??'Chưa kết nối' }
+  const context={ network:networkName,gateway:manifest.contracts.PaymentGateway.address,merchant:payment.wallet?.address??'Chưa kết nối' }
   const pending=Boolean(payment.reference)||payment.unresolved.length>0
   const wallet=payment.wallet?.address
   const autoUpload=Boolean(documentInvoice?.owner && documentInvoice.owner===wallet?.toLowerCase())
@@ -33,6 +33,12 @@ export default function LiveMerchantApp() {
   }
   function sign() {
     return payment.transact('create',{...review,total:draftTotal(review.items)})
+  }
+  function reopenDraft(snapshot) {
+    setDraft({ orderId: snapshot.order_id, items: snapshot.items.map(item => ({
+      id: crypto.randomUUID(), name: item.name, quantity: item.quantity, unitPrice: item.unit_price,
+    })) })
+    go('M02')
   }
   const vnd=payment.snapshot&&referenceVnd(payment.snapshot.total_amount,payment.snapshot.exchange_rate)
   let content
@@ -70,11 +76,11 @@ export default function LiveMerchantApp() {
       {payment.invoices.map(row=><tr key={row.index.invoice_id}><td data-label="Hóa đơn">{row.index.invoice_id}</td><td data-label="Order ID">{row.index.order_id}</td><td data-label="Giá gốc">{row.index.original_amount} MyUSD</td><td data-label="Trạng thái"><Status value={row.chain_observation.status}/></td><td><Button variant="subtle" disabled={payment.busy} onClick={()=>inspect(row.index.invoice_id)}>Xem chi tiết</Button></td></tr>)}
     </tbody></table></Card> : <Card className="empty-state"><h2>{payment.authenticated?'Chưa có hóa đơn qua ứng dụng':'Kết nối và xác thực ví để đọc danh sách'}</h2><p>Không có invoice mẫu hoặc trạng thái Paid tự tạo.</p></Card>}
   </>
-  return <div className="merchant-app"><header className="merchant-header"><div className="brand"><span>GameVault</span><span>Merchant</span></div><div className="wallet-context"><span className="network">Sepolia</span><span>{payment.wallet?.address??'Chưa kết nối ví'}</span><WalletSessionActions payment={payment}/></div></header>
+  return <div className="merchant-app"><header className="merchant-header"><div className="brand"><span>GameVault</span><span>Merchant</span></div><div className="wallet-context"><span className="network">{networkName}</span><span>{payment.wallet?.address??'Chưa kết nối ví'}</span><WalletSessionActions payment={payment}/></div></header>
     <div className="merchant-workspace"><aside className="merchant-sidebar"><nav aria-label="Điều hướng Merchant"><Button variant={page!=='profile'?'primary':'subtle'} disabled={payment.busy} onClick={()=>go('M01')}>Hóa đơn</Button><Button variant={page==='profile'?'primary':'subtle'} disabled={payment.busy} onClick={()=>setPage('profile')}>Hồ sơ Merchant</Button></nav></aside>
       <main className="main-content"><p className="muted">{payment.authenticated?'Phiên SIWE khớp ví':'Chưa có phiên SIWE hợp lệ · thao tác ghi đang khóa'}</p>
-        {payment.message&&<Notice tone="error" title={payment.message}/>} {payment.busy&&<Notice title="Đang đọc / xử lý yêu cầu">Không gửi thêm giao dịch khi chưa rõ kết quả.</Notice>}{content}<RecoveryCard payment={payment}/>
-      </main></div><footer className="merchant-footer"><span>GameVault · Sepolia</span><a href="#/customer/home">Customer</a><a href="#/merchant/invoices?demo=1&view=M01">Kịch bản UI mẫu</a></footer>
+        {payment.message&&<Notice tone="error" title={payment.message}/>} {payment.busy&&<Notice title="Đang đọc / xử lý yêu cầu">Không gửi thêm giao dịch khi chưa rõ kết quả.</Notice>}{content}<RecoveryCard payment={payment} onCreateCancelled={reopenDraft}/>
+      </main></div><footer className="merchant-footer"><span>GameVault · {networkName}</span><a href="#/customer/home">Customer</a><a href="#/merchant/invoices?demo=1&view=M01">Kịch bản UI mẫu</a></footer>
     {withdraw&&withdraw===observation&&invoice&&<Modal title="Xác nhận rút tiền" onClose={()=>setWithdraw(false)}><KeyValue label="Invoice" value={invoice.id}/><KeyValue label="Ví nhận" value={invoice.merchant}/><p className="amount">{invoice.actualPaid} MyUSD</p><p>Rút toàn bộ thực thu; phí gas ETH xác nhận trong MetaMask.</p><Button disabled={payment.busy} onClick={()=>{setWithdraw(false);payment.transact('withdraw')}}>Xác nhận rút tiền</Button><Button variant="neutral" onClick={()=>setWithdraw(false)}>Quay lại</Button></Modal>}
   </div>
 }

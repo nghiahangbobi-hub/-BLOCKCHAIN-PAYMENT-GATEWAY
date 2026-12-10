@@ -119,6 +119,10 @@ def build_operations_router(*, auth_dependency, service_dependency):
     def wallet_rejection(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
         return invoke(lambda: service.report_wallet_rejection(actor, attempt_id))
 
+    @router.post('/attempts/{attempt_id}/cancel-create')
+    def cancel_create(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
+        return invoke(lambda: service.cancel_rejected_create(actor, attempt_id))
+
     @router.post('/attempts/{attempt_id}/reconcile')
     def reconcile(attempt_id: str, actor=Depends(principal), service=Depends(service_dependency)):
         # User supplies only a reference; evidence is read by the backend adapter.
