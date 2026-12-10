@@ -7,8 +7,15 @@ export function displayError(error) {
     session_mismatch: 'Phiên xác thực không khớp ví/mạng. Hãy ký đăng nhập bằng ví hiện tại.',
     ACTION_REJECTED: 'Bạn đã từ chối ký trong MetaMask.',
     missing_wallet: 'Không tìm thấy MetaMask. Hãy cài hoặc mở ví để tiếp tục.',
-    network_mismatch: 'Ví chưa ở Ethereum Sepolia. Chuyển mạng trong ví và kết nối lại.',
+    wallet_request_pending: 'MetaMask đang chờ xác nhận kết nối. Mở ví để xử lý yêu cầu đang chờ.',
+    wallet_connection_rejected: 'Yêu cầu kết nối MetaMask đã bị từ chối. Bạn có thể kết nối lại.',
+    wallet_connection_failed: 'MetaMask chưa trả về tài khoản. Mở ví, kiểm tra yêu cầu kết nối rồi thử lại.',
+    wallet_rpc_unavailable: 'MetaMask chưa đọc được dữ liệu mạng. Kiểm tra RPC của mạng đã chọn trong ví rồi thử lại.',
+    cancel_create_conflict: 'Không thể hủy lần tạo này. Hãy kiểm tra lại giao dịch hoặc hóa đơn của Order ID.',
+    cancel_create_unavailable: 'Chưa xác minh được lần tạo trên blockchain. Hãy thử hủy lại sau.',
+    network_mismatch: 'Ví đang dùng sai mạng. Chọn mạng hiển thị trên GameVault rồi kết nối lại.',
     invoice_not_found: 'Invoice không tồn tại trên Gateway này.',
+    insufficient_myusd: 'Ví không đủ MyUSD để thanh toán. Đọc lại hóa đơn / quote để cập nhật số dư.',
     synchronizing: 'Dữ liệu chain và backend đang đồng bộ. Chỉ đọc lại, chưa gửi giao dịch.',
     quote_changed: 'Quote đã thay đổi. Đọc lại số tiền và xác nhận lại trước khi ký.',
     unresolved: 'Còn attempt chưa rõ kết quả. Kiểm tra trạng thái, không gửi lại.',
@@ -19,12 +26,13 @@ export function displayError(error) {
 
 export function recoveryState(reference, attempt) {
   const state = attempt?.status
-  const terminal = ['Success','Failed'].includes(state)
+  const cancelled = state === 'Rejected' && attempt.error_category === 'create_cancelled_before_hash'
+  const terminal = cancelled || ['Success','Failed'].includes(state)
   const rejected = reference?.phase === 'wallet_rejected' || attempt?.error_category === 'wallet_rejected_unverified'
   return { blocked: Boolean(reference) && !terminal, terminal,
-    title: state === 'Success' ? 'Giao dịch đã được backend xác minh' : state === 'Failed' ? 'Giao dịch đã revert'
+    title: cancelled ? 'Đã hủy lần tạo hóa đơn' : state === 'Success' ? 'Giao dịch đã được backend xác minh' : state === 'Failed' ? 'Giao dịch đã revert'
       : rejected ? 'Ví báo từ chối ký · kết quả chưa được xác minh' : reference?.txHash || attempt?.tx_hash ? 'Đang chờ xác minh giao dịch' : 'Chưa có hash · cần phục hồi attempt',
-    hint: terminal ? 'Đọc lại invoice để lấy trạng thái hiện tại.' : 'Chỉ kiểm tra lại. Không ký lại, không tự mở khóa hoặc đánh dấu Failed khi chưa đủ bằng chứng.' }
+    hint: cancelled ? 'Kiểm tra bản nháp trước khi ký giao dịch tạo mới.' : terminal ? 'Đọc lại invoice để lấy trạng thái hiện tại.' : 'Chỉ kiểm tra lại. Không ký lại, không tự mở khóa hoặc đánh dấu Failed khi chưa đủ bằng chứng.' }
 }
 
 export function invoiceView(observation, manifest) {

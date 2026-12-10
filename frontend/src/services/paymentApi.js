@@ -7,7 +7,7 @@ export class PaymentApiError extends Error {
   constructor(code, httpStatus = null) {
     super({
       invalid_api_config: 'An explicit public API base URL and fetch implementation are required.',
-      unsupported_api_network: 'The current Payment API is configured for Sepolia only.',
+      unsupported_api_network: 'A local deployment requires a loopback Payment API.',
       invalid_request: 'Invoice ID or transaction hash is invalid.',
       invalid_response: 'Payment API response is malformed or inconsistent.',
       identity_mismatch: 'Payment API response does not match the requested deployment or invoice.',
@@ -33,7 +33,6 @@ const isIndex = value => Number.isSafeInteger(value) && value >= 0
 
 export function createPaymentApi({ manifest, baseUrl, fetchImpl = globalThis.fetch }) {
   const deployment = validateDeployment(manifest)
-  if (deployment.environment !== 'sepolia') throw new PaymentApiError('unsupported_api_network')
   let base
   try {
     base = new URL(baseUrl)
@@ -41,6 +40,9 @@ export function createPaymentApi({ manifest, baseUrl, fetchImpl = globalThis.fet
       || typeof fetchImpl !== 'function') throw Error()
     base.pathname = base.pathname.replace(/\/$/, '') + '/'
   } catch { throw new PaymentApiError('invalid_api_config') }
+  if (deployment.environment === 'local-simulation' && !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) {
+    throw new PaymentApiError('unsupported_api_network')
+  }
 
   async function request(path, params, signal) {
     if (signal?.aborted) throw new PaymentApiError('request_aborted')

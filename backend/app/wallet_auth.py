@@ -1,4 +1,4 @@
-"""Same-origin SIWE for Sepolia externally owned wallets."""
+"""Same-origin SIWE for externally owned wallets on the configured network."""
 
 import hashlib
 import os
@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from psycopg.rows import dict_row
 from pydantic import Field
 
-from .gateway import CHAIN_ID
+from .gateway import CHAIN_ID, HARDHAT_CHAIN_ID, configured_chain_id
 from .operations_api import StrictBody
 from .operations_models import Principal, address
 
@@ -53,7 +53,7 @@ class VerifyBody(StrictBody):
 
 
 class WalletAuth:
-    def __init__(self, database_url, origin):
+    def __init__(self, database_url, origin, chain_id=CHAIN_ID):
         parsed = urlsplit(origin)
         loopback = parsed.hostname in {'127.0.0.1', 'localhost', '::1'}
         if (not parsed.hostname or parsed.username is not None or origin != f'{parsed.scheme}://{parsed.netloc}'
@@ -61,9 +61,14 @@ class WalletAuth:
                 or not (parsed.scheme == 'https' or (parsed.scheme == 'http' and loopback))):
             raise ValueError('SIWE_ORIGIN must be an HTTPS origin or an HTTP loopback origin')
         self.origin = origin
+        self.chain_id = chain_id
+        if chain_id == HARDHAT_CHAIN_ID and not loopback:
+            raise ValueError('Hardhat SIWE requires a loopback UI origin')
         self.domain = parsed.netloc
         self.database_url = database_url
         prefix = '__Host-' if parsed.scheme == 'https' else ''
+        if chain_id == HARDHAT_CHAIN_ID:
+            prefix += 'hardhat_'
         self.session_cookie = prefix + 'bpg_session'
         self.challenge_cookie = prefix + 'bpg_siwe_challenge'
         self.cookie_options = {'secure': parsed.scheme == 'https', 'httponly': True, 'samesite': 'strict', 'path': '/'}
@@ -92,7 +97,7 @@ class WalletAuth:
             with self.connection() as conn:
                 row = conn.execute('''SELECT wallet_address, chain_id, expires_at FROM bpg_auth_sessions
                     WHERE token_hash = %s AND chain_id = %s AND revoked_at IS NULL
-                      AND expires_at > statement_timestamp()''', (session_hash, CHAIN_ID)).fetchone()
+                      AND expires_at > statement_timestamp()''', (session_hash, self.chain_id)).fetchone()
         except psycopg.Error:
             raise HTTPException(503, 'Wallet authentication is unavailable') from None
         if row is None:
@@ -105,15 +110,15 @@ class WalletAuth:
             wallet = address(body.wallet)
         except ValueError:
             raise HTTPException(422, 'Invalid wallet address') from None
-        if body.chain_id != CHAIN_ID:
-            raise HTTPException(422, 'Use Ethereum Sepolia')
+        if body.chain_id != self.chain_id:
+            raise HTTPException(422, 'Use the configured wallet network')
         browser_token = secrets.token_hex(32)
         nonce = token_hash(browser_token)
         with self.connection() as conn:
             row = conn.execute('''INSERT INTO bpg_auth_nonces
                 (nonce, wallet_address, chain_id, domain, uri, issued_at, expires_at)
                 VALUES (%s, %s, %s, %s, %s, statement_timestamp(), statement_timestamp() + interval '5 minutes')
-                RETURNING *''', (nonce, wallet, CHAIN_ID, self.domain, self.origin)).fetchone()
+                RETURNING *''', (nonce, wallet, self.chain_id, self.domain, self.origin)).fetchone()
         response.set_cookie(self.challenge_cookie, browser_token, max_age=300, **self.cookie_options)
         return {'nonce': nonce, 'message': challenge_message(row)}
 
@@ -124,7 +129,7 @@ class WalletAuth:
         with self.connection() as conn:
             row = conn.execute('''SELECT * FROM bpg_auth_nonces WHERE nonce = %s AND domain = %s AND uri = %s
                 AND chain_id = %s AND consumed_at IS NULL AND expires_at > statement_timestamp()''',
-                (body.nonce, self.domain, self.origin, CHAIN_ID)).fetchone()
+                (body.nonce, self.domain, self.origin, self.chain_id)).fetchone()
             if row is None:
                 raise HTTPException(401, 'Invalid or expired SIWE challenge')
             try:
@@ -158,7 +163,7 @@ class WalletAuth:
 
 def mount_wallet_auth(app):
     origin, dsn = os.getenv('SIWE_ORIGIN'), os.getenv('PAYMENT_DATABASE_URL')
-    auth = WalletAuth(dsn, origin) if origin and dsn else None
+    auth = WalletAuth(dsn, origin, configured_chain_id()) if origin and dsn else None
     if auth is not None:
         app.state.wallet_auth = auth.authentication
     router = APIRouter(prefix='/auth', tags=['wallet-auth'])

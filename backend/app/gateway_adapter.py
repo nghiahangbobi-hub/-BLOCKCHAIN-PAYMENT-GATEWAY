@@ -7,7 +7,8 @@ from hexbytes import HexBytes
 from web3 import Web3
 from web3.exceptions import TransactionNotFound
 
-from .gateway import PaymentConfigurationError, require_chain
+from .gateway import HARDHAT_CHAIN_ID, PaymentConfigurationError, configured_chain_id, require_chain
+from .money import myusd_amount
 from .operations_models import Identity, InvoiceObservation, OperationalConflict, Resolution, address
 
 STATUSES = ('Unpaid', 'Paid', 'Withdrawn')
@@ -16,11 +17,13 @@ STATUSES = ('Unpaid', 'Paid', 'Withdrawn')
 class GatewayAdapter:
     def __init__(self, web3, manifest):
         try:
-            if (manifest['chainId'] != 11155111 or manifest['network'] != 'sepolia'
-                    or manifest['environment'] != 'sepolia' or not manifest['version']):
+            chain_id = configured_chain_id()
+            expected_network, environment = ('hardhatMainnet', 'local-simulation') if chain_id == HARDHAT_CHAIN_ID else ('sepolia', 'sepolia')
+            if (manifest['chainId'] != chain_id or manifest['network'] != expected_network
+                    or manifest['environment'] != environment or not manifest['version']):
                 raise ValueError()
             entries = manifest['contracts']
-            self.chain_id = manifest['chainId']
+            self.chain_id = chain_id
             self.web3 = web3
             self.contracts = {name: web3.eth.contract(address=Web3.to_checksum_address(entries[name]['address']),
                                                      abi=entries[name]['abi'])
@@ -36,7 +39,7 @@ class GatewayAdapter:
             for event in ('InvoiceCreated', 'InvoicePaid', 'FundsWithdrawn'):
                 self.gateway.events[event]
         except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise PaymentConfigurationError('Invalid integrated Sepolia manifest') from error
+            raise PaymentConfigurationError('Invalid manifest for the configured network') from error
 
     @classmethod
     def from_file(cls, web3, path):
@@ -110,26 +113,30 @@ class GatewayAdapter:
         except TransactionNotFound:
             return resolution('Unknown')
         expected_contract = self.token if operation == 'approve' else self.gateway
+        target = address(transaction['to'])
+        direct = target == address(expected_contract.address)
+        delegated_create = (not direct and operation == 'create' and transaction.get('type') == 4
+                            and receipt.get('type') == 4 and address(receipt['from']) == row['wallet_address'])
         if (receipt.transactionHash != HexBytes(row['tx_hash']) or transaction.hash != receipt.transactionHash
                 or address(transaction['from']) != row['wallet_address']
-                or address(transaction['to']) != address(expected_contract.address)
-                or address(receipt['to']) != address(expected_contract.address)):
+                or address(receipt['to']) != target or not (direct or delegated_create)):
             raise OperationalConflict('Transaction does not match persisted attempt')
         receipt_block = self.web3.eth.get_block(receipt.blockNumber)
         if receipt.blockHash != receipt_block.hash:
             return resolution('Unknown')
-        function, args = expected_contract.decode_function_input(transaction['input'])
-        expected_function = {'create': 'createInvoice', 'approve': 'approve', 'pay': 'payInvoice', 'withdraw': 'withdrawFunds'}[operation]
-        if function.fn_name != expected_function:
-            raise OperationalConflict('Transaction operation mismatch')
-        if operation == 'approve':
-            if address(args['spender']) != address(self.gateway.address):
-                raise OperationalConflict('Approval targets another spender')
-        elif operation != 'create' and str(args['invoiceId']) != row['invoice_id']:
-            raise OperationalConflict('Transaction invoice mismatch')
-        if receipt.status == 0:
-            self._same_block(receipt_block)
-            return resolution('Failed')
+        if direct:
+            function, args = expected_contract.decode_function_input(transaction['input'])
+            expected_function = {'create': 'createInvoice', 'approve': 'approve', 'pay': 'payInvoice', 'withdraw': 'withdrawFunds'}[operation]
+            if function.fn_name != expected_function:
+                raise OperationalConflict('Transaction operation mismatch')
+            if operation == 'approve':
+                if address(args['spender']) != address(self.gateway.address):
+                    raise OperationalConflict('Approval targets another spender')
+            elif operation != 'create' and str(args['invoiceId']) != row['invoice_id']:
+                raise OperationalConflict('Transaction invoice mismatch')
+            if receipt.status == 0:
+                self._same_block(receipt_block)
+                return resolution('Failed')
         if receipt.status != 1:
             return resolution('Unknown')
         event_name = {'create': 'InvoiceCreated', 'approve': 'Approval', 'pay': 'InvoicePaid', 'withdraw': 'FundsWithdrawn'}[operation]
@@ -156,9 +163,15 @@ class GatewayAdapter:
                 raise OperationalConflict('Event invoice mismatch')
             observed = self._observation(verified_identity, receipt.blockNumber)
             if operation == 'create':
-                if (address(data['merchant']) != row['wallet_address'] or data['orderId'] != args['orderId']
-                        or data['amount'] != args['amount'] or observed.order_id != args['orderId']
-                        or observed.original_raw != args['amount'] or observed.merchant != row['wallet_address']):
+                # A delegated create uses the Gateway event and immutable draft in place of outer calldata.
+                if delegated_create:
+                    matches_create = (data['orderId'] == row.get('draft_order_id')
+                                      and myusd_amount(data['amount']) == row.get('draft_total_amount'))
+                else:
+                    matches_create = data['orderId'] == args['orderId'] and data['amount'] == args['amount']
+                if (not matches_create or address(data['merchant']) != row['wallet_address']
+                        or observed.order_id != data['orderId'] or observed.original_raw != data['amount']
+                        or observed.merchant != row['wallet_address']):
                     raise OperationalConflict('Create evidence mismatch')
             elif operation == 'pay':
                 historical = self.gateway.functions.getInvoice(int(invoice_id)).call(block_identifier=receipt.blockNumber)

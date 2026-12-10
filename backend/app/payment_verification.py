@@ -10,7 +10,7 @@ from hexbytes import HexBytes
 from web3 import Web3
 from web3.exceptions import BlockNotFound, TransactionNotFound, Web3Exception
 
-from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
+from .gateway import INVOICE_INTEGER_TYPES, PaymentConfigurationError, configured_chain_id, load_gateway, require_chain
 from .money import MYUSD_DECIMALS, myusd_amount
 
 
@@ -84,7 +84,7 @@ class PaymentVerifier:
                 raise ValueError('Unsupported invoice identifier type')
             if field['indexed'] and field_type in {'string', 'bytes'}:
                 raise ValueError('Indexed dynamic invoice ID cannot be recovered from an event')
-            return cls(web3, contract.address, CHAIN_ID, event, invoice_field, load_history_mapping(event))
+            return cls(web3, contract.address, configured_chain_id(), event, invoice_field, load_history_mapping(event))
         except (ValueError, KeyError, TypeError, StopIteration, Web3Exception) as error:
             raise PaymentConfigurationError('Invalid payment deployment or event configuration') from error
 

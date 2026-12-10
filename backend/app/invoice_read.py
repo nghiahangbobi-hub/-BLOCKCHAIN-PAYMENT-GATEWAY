@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from web3 import Web3
 from web3.exceptions import ContractCustomError, Web3Exception
 
-from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, load_gateway, require_chain
+from .gateway import CHAIN_ID, INVOICE_INTEGER_TYPES, PaymentConfigurationError, configured_chain_id, load_gateway, require_chain
 from .money import MYUSD_DECIMALS, myusd_amount
 
 
@@ -78,7 +78,7 @@ class InvoiceReader:
                 or decimals != MYUSD_DECIMALS
             ):
                 raise ValueError('Invalid invoice status or token decimals')
-            return cls(web3, getter, fields, statuses, decimals)
+            return cls(web3, getter, fields, statuses, decimals, configured_chain_id())
         except (KeyError, TypeError, ValueError, Web3Exception) as error:
             raise PaymentConfigurationError('Invalid public invoice getter configuration') from error
 

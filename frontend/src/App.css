@@ -90,6 +90,10 @@
 .document-items { margin: 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
 .document-items li + li { margin-top: 8px; }
 .document-card h2 { overflow-wrap: anywhere; }
+.receipt-preview { width: min(960px, calc(100% - 24px)); margin: auto; inset: 0; max-height: calc(100svh - 24px); }
+.receipt-preview h2 { overflow-wrap: anywhere; }
+.receipt-preview-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.receipt-preview iframe { display: block; width: 100%; height: min(68svh, 720px); border: 1px solid var(--border); }
 .profile-public-option { display: flex; align-items: center; gap: 8px; }
 .document-row .actions { flex-shrink: 0; justify-content: flex-end; width: 316px; }
 .document-row .button { font-size: 16px; flex: 1; }

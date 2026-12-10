@@ -326,6 +326,53 @@ def test_wallet_report_never_releases_resend_guard_or_overwrites_chain_evidence(
         operational_db.report_wallet_rejection(ACTOR, attempt['attempt_id'])
 
 
+def test_owner_can_cancel_rejected_create_and_prepare_same_order(operational_db):
+    attempt = create_attempt(operational_db)
+    attempt_id = attempt['attempt_id']
+    service = OperationalService(operational_db, [(C, G)], check_create=lambda actor, draft: True)
+    with pytest.raises(OperationalConflict):
+        service.cancel_rejected_create(ACTOR, attempt_id)
+    operational_db.report_wallet_rejection(ACTOR, attempt_id)
+    with pytest.raises(OperationalForbidden):
+        service.cancel_rejected_create(Principal(U, C), attempt_id)
+    service.check_create = lambda actor, draft: False
+    with pytest.raises(OperationalConflict):
+        service.cancel_rejected_create(ACTOR, attempt_id)
+    assert operational_db.get_attempt(ACTOR, attempt_id)['status'] == 'Unknown'
+
+    def check_order(actor, draft):
+        assert actor == ACTOR and draft['order_id'] == 'order'
+        return True
+
+    service.check_create = check_order
+    result = service.cancel_rejected_create(ACTOR, attempt_id)
+    assert result['attempt']['status'] == 'Rejected'
+    assert result['attempt']['error_category'] == 'create_cancelled_before_hash'
+    assert result['snapshot']['draft_id'] == attempt['draft_id']
+    assert service.cancel_rejected_create(ACTOR, attempt_id) == result
+    assert operational_db.unresolved_attempts(ACTOR, G) == []
+    retry = create_attempt(operational_db)
+    assert retry['attempt_id'] != attempt_id and retry['status'] == 'Pending'
+    with pytest.raises(OperationalConflict):
+        operational_db.attach_hash(ACTOR, attempt_id, H)
+
+
+def test_cancel_create_preserves_hash_attached_during_gateway_check(operational_db):
+    attempt = create_attempt(operational_db)
+    attempt_id = attempt['attempt_id']
+    operational_db.report_wallet_rejection(ACTOR, attempt_id)
+
+    def check_order(actor, draft):
+        operational_db.attach_hash(actor, attempt_id, H)
+        return True
+
+    service = OperationalService(operational_db, [(C, G)], check_create=check_order)
+    with pytest.raises(OperationalConflict):
+        service.cancel_rejected_create(ACTOR, attempt_id)
+    assert operational_db.get_attempt(ACTOR, attempt_id)['tx_hash'] == H
+    assert operational_db.get_attempt(ACTOR, attempt_id)['status'] == 'Unknown'
+
+
 def test_unresolved_recovery_list_is_scoped_to_wallet_chain_gateway(operational_db):
     own=create_attempt(operational_db)
     other=Principal(U,C)

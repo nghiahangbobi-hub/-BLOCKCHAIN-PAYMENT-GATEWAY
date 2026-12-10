@@ -79,6 +79,25 @@ def test_create_decodes_real_abi_and_never_guesses_counter(chain):
     assert resolved.invoice.order_id == 'order'
 
 
+def test_delegated_create_binds_gateway_event_to_draft_and_invoice(chain):
+    row, transaction, receipt = create_receipt(chain)
+    row.update(draft_order_id='order', draft_total_amount='29.00')
+    wrapper = '0x' + '42' * 20
+    transaction.update(type=4, to=wrapper, input='0xcef6d209')
+    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=4, to=wrapper, **{'from': WALLET}))
+
+    resolved = chain[0].verify_receipt(row)
+    assert resolved.status == 'Success'
+    assert resolved.identity.invoice_id == '1'
+
+    for wrong in ({'draft_order_id': 'other'}, {'draft_total_amount': '28.00'}):
+        with pytest.raises(OperationalConflict):
+            chain[0].verify_receipt({**row, **wrong})
+
+    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=4, to=wrapper, status=0, **{'from': WALLET}))
+    assert chain[0].verify_receipt(row).status == 'Unknown'
+
+
 def test_wrong_sender_cannot_complete_persisted_attempt(chain):
     row, transaction, _ = create_receipt(chain)
     transaction['from'] = '0x' + '34' * 20

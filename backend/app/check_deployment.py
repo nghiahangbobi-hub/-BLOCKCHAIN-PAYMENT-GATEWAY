@@ -7,6 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from web3 import Web3
 
+from .gateway import configured_rpc_url
 from .gateway_adapter import GatewayAdapter
 from .invoice_policy import configured_rate
 
@@ -16,10 +17,7 @@ def main():
     path = os.getenv('PAYMENT_DEPLOYMENT_MANIFEST') or str(Path(__file__).resolve().parents[2] /
             'contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json')
     try:
-        rpc = os.getenv('SEPOLIA_RPC_URL')
-        if not rpc:
-            print(json.dumps({'status': 'not_configured', 'missing': ['SEPOLIA_RPC_URL']}))
-            return 1
+        rpc = configured_rpc_url()
         web3 = Web3(Web3.HTTPProvider(rpc, request_kwargs={'timeout': 15}))
         adapter = GatewayAdapter.from_file(web3, path)
         block = adapter._block()

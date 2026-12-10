@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createLiveApi, manifest, signOut } from './liveApi.js'
+import { createLiveApi, manifest, readPublicInvoice, signOut } from './liveApi.js'
 import { referenceCache } from './liveContext.js'
 import { displayError, recoveryState } from './liveModel.js'
 
@@ -88,7 +88,9 @@ export function useLivePayment({ onVerifiedCreate } = {}) {
   async function connect() {
     return run(async current => {
       const api = createLiveApi(), address = await api.wallet(true)
-      const balance = await api.provider.getBalance(address)
+      const balance = await api.provider.getBalance(address).catch(() => {
+        throw Object.assign(new Error(), { code:'wallet_rpc_unavailable' })
+      })
       if (!current()) return
       if (await api.wallet() !== address) throw Object.assign(Error(), { code: 'session_mismatch' })
       if (!current()) return
@@ -126,10 +128,15 @@ export function useLivePayment({ onVerifiedCreate } = {}) {
     })
   }
 
-  async function readInvoice(id) {
+  async function readInvoice(id, { allowPublicRead = false } = {}) {
     selected.current=id
     setView(null); setSnapshot(null)
     return run(async current => {
+      if (allowPublicRead && !window.ethereum) {
+        const invoice = await readPublicInvoice(id)
+        if (current() && selected.current === id) setView({ state: 'public', invoice })
+        return
+      }
       const api = createLiveApi()
       const result = await api.checkout(id,walletRef.current)
       if (!current() || selected.current!==id) return
@@ -210,6 +217,31 @@ export function useLivePayment({ onVerifiedCreate } = {}) {
       if(row.draft_id) { const saved=await api.api(`drafts/${row.draft_id}`); if(current()) setSnapshot(saved) }
     })
   }
+  async function cancelCreate(candidate) {
+    return run(async current => {
+      const api = createLiveApi(), address = walletRef.current
+      await api.session(address)
+      if (!current()) return
+      const result = await api.api(`attempts/${candidate.attemptId}/cancel-create`, {}).catch(error => {
+        if (error.status === 409) error.code = 'cancel_create_conflict'
+        if (error.status === 503 || error.status === 504) error.code = 'cancel_create_unavailable'
+        throw error
+      })
+      if (!current()) return
+      const row = result.attempt
+      if (row?.attempt_id !== candidate.attemptId || row.operation !== 'create'
+          || row.status !== 'Rejected' || row.error_category !== 'create_cancelled_before_hash') {
+        throw new Error('Invalid cancellation result')
+      }
+      const refs = cache()
+      if (refs.read(address)?.attemptId === candidate.attemptId) refs.clear(address)
+      setReference(null)
+      setAttempt(row)
+      setUnresolved(rows => rows.filter(item => item.attempt_id !== candidate.attemptId))
+      setSnapshot(null)
+      return result.snapshot
+    })
+  }
   function chooseAttempt(row) {
     const ref={ attemptId:row.attempt_id,draftId:row.draft_id,operation:row.operation,
       invoiceId:row.invoice_id,wallet:row.wallet_address,chainId:row.chain_id,gateway:row.gateway_address,txHash:row.tx_hash }
@@ -220,5 +252,5 @@ export function useLivePayment({ onVerifiedCreate } = {}) {
     return run(async current=>{const result=await createLiveApi().nfts(walletRef.current,current);if(current())setNfts(result)})
   }
   return { wallet,authenticated,view,snapshot,invoices,unresolved,reference,attempt,busy,message,nfts,
-    connect,authenticate,logout,withDocumentSession,readInvoice,readMerchant,transact,recover,chooseAttempt,clearInvoice,readNfts }
+    connect,authenticate,logout,withDocumentSession,readInvoice,readMerchant,transact,recover,cancelCreate,chooseAttempt,clearInvoice,readNfts }
 }

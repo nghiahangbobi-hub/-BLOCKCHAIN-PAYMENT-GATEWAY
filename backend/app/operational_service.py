@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 
+from .operational_store import CREATE_CANCELLED, can_cancel_create
 from .operations_models import (
     Identity, InvoiceObservation, OperationalConflict, OperationalForbidden,
     OperationalNotFound, Principal, Resolution, address, uuid_value,
@@ -144,6 +145,21 @@ class OperationalService:
         self._gateway(principal, row['gateway_address'])
         return self.store.report_wallet_rejection(principal, attempt_id)
 
+    def cancel_rejected_create(self, principal, attempt_id):
+        row = self.store.get_attempt(principal, attempt_id)
+        self._gateway(principal, row['gateway_address'])
+        cancelled = row['status'] == 'Rejected' and row['error_category'] == CREATE_CANCELLED
+        if not cancelled and not can_cancel_create(row):
+            raise OperationalConflict('Create attempt is not cancellable')
+        draft = self.store.get_draft(principal, row['draft_id'])
+        if not cancelled:
+            if self.check_create is None:
+                raise OperationsNotConfigured('Create lookup adapter is not configured')
+            if self.check_create(principal, draft) is not True:
+                raise OperationalConflict('This order already has an invoice on the Gateway')
+            row = self.store.cancel_rejected_create(principal, attempt_id)
+        return {'attempt': row, 'snapshot': draft}
+
     def reconcile(self, principal, attempt_id):
         """Internal worker hook; no public API accepts receipt/status fields."""
         row = self.store.get_attempt(principal, attempt_id)
@@ -152,7 +168,11 @@ class OperationalService:
             return self.recovery(principal, attempt_id)
         if self.verify_receipt is None:
             raise OperationsNotConfigured('Receipt verification adapter is not configured')
-        evidence = self.verify_receipt(dict(row))  # network I/O outside the DB transaction
+        attempt = dict(row)
+        if row['operation'] == 'create':
+            draft = self.store.get_draft(principal, row['draft_id'])
+            attempt.update(draft_order_id=draft['order_id'], draft_total_amount=format(draft['total_amount'], '.2f'))
+        evidence = self.verify_receipt(attempt)  # network I/O outside the DB transaction
         if not isinstance(evidence, Resolution):
             raise OperationalConflict('Receipt adapter must return validated evidence')
         return self.store.resolve_attempt(principal, attempt_id, evidence)

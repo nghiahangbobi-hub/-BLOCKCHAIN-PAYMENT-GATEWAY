@@ -96,7 +96,7 @@ export function createTransactions({ manifest, provider, api = operationsClient(
         if (typeof raw !== 'bigint' || raw <= 0n || raw > UINT256_MAX
           || typeof confirmedPaidRaw !== 'string' || raw.toString() !== confirmedPaidRaw) throw Error('Quote đã đổi. Đọc lại và xác nhận giá mới.')
         const [allowance, balance] = await Promise.all([readToken.allowance(owner, gatewayAddress), readToken.balanceOf(owner)])
-        if (balance < raw) throw Error('Không đủ số dư MyUSD.')
+        if (balance < raw) throw Object.assign(Error('Không đủ số dư MyUSD.'), { code: 'insufficient_myusd' })
         if (operation === 'approve' && allowance >= raw) return { status: 'allowance_sufficient' }
         if (operation === 'pay' && allowance < raw) throw Error('Cần approve trước, sau đó đọc lại quote/allowance.')
         method = operation === 'approve' ? 'approve' : 'payInvoice'

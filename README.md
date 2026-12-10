@@ -9,3 +9,44 @@ Repo gồm backend đọc/xác minh thanh toán, listener/PostgreSQL và Gateway
 - [Kế hoạch và tiến độ](docs/local/implementation-plan.md)
 - [Quyết định nghiệp vụ của nhóm](docs/local/business-rules.md)
 - [Lõi hóa đơn EPIC-01: cài đặt, kiểm thử, demo và ABI registry](contracts/EPIC01.md)
+
+## Demo GameVault trên Hardhat Local
+
+Dùng một checkout riêng cho demo. Các bước này chạy chain `31337`, API `8001`, frontend `5175`, PostgreSQL `55433` và Kubo `55002` trên `127.0.0.1`. Sepolia tiếp tục dùng cấu hình mặc định. Các ví, khóa mã hóa, cấu hình sinh ra và PDF mẫu lưu ngoài Git.
+
+Cài dependency từ thư mục gốc bằng PowerShell.
+
+```powershell
+npm.cmd ci --prefix contracts
+npm.cmd run build --prefix contracts
+npm.cmd ci --prefix frontend
+python -m venv backend/.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+```
+
+Khởi tạo PostgreSQL và Kubo một lần trong Docker Desktop. Dùng volume có tên riêng cho hai dịch vụ local.
+
+```powershell
+$demoDir = 'docs/local/gamevault-hardhat'
+New-Item -ItemType Directory -Path $demoDir -Force | Out-Null
+if (Test-Path "$demoDir/.env.postgres") { throw 'Đã có cấu hình DB local. Khởi động lại container hiện có.' }
+$demoPassword = [Guid]::NewGuid().ToString('N')
+@('POSTGRES_DB=gamevault_hardhat', "POSTGRES_PASSWORD=$demoPassword") | Set-Content "$demoDir/.env.postgres" -Encoding ascii
+docker run -d --name gamevault-hardhat-db --env-file "$demoDir/.env.postgres" -p 127.0.0.1:55433:5432 --mount type=volume,source=gamevault-hardhat-db,target=/var/lib/postgresql/data postgres:16-alpine
+docker run -d --name gamevault-hardhat-ipfs -p 127.0.0.1:55002:5001 --mount type=volume,source=gamevault-hardhat-ipfs,target=/data/ipfs ipfs/kubo:v0.43.1 daemon --offline
+```
+
+Trong terminal riêng ở `contracts/`, chạy `npx hardhat node --network hardhatMainnet --hostname 127.0.0.1 --port 8545`. Giữ node chạy trong suốt demo vì chain local lưu trong bộ nhớ. Từ thư mục gốc, chạy `.\backend\.venv\Scripts\python.exe scripts/gamevault-hardhat/bootstrap.py` để áp schema local, deploy contract và cấp 10.000 MyUSD cho Customer. Mỗi ví test nhận 100 ETH local để trả gas.
+
+Chạy mỗi lệnh trong một terminal riêng.
+
+| Thư mục | Lệnh |
+| --- | --- |
+| `backend` | `.\.venv\Scripts\python.exe -m dotenv -f .env.hardhat run -- .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001` |
+| `backend` | `.\.venv\Scripts\python.exe -m dotenv -f .env.hardhat run -- .\.venv\Scripts\python.exe -m app.watch_payments --interval 2` |
+| `backend` | `.\.venv\Scripts\python.exe -m dotenv -f .env.hardhat run -- .\.venv\Scripts\python.exe -m app.watch_receipts --interval 2` |
+| `frontend` | `npm.cmd run dev -- --mode gamevault-local --host 127.0.0.1 --port 5175 --strictPort` |
+
+Từ thư mục gốc, chạy `.\backend\.venv\Scripts\python.exe scripts/gamevault-hardhat/seed_and_verify.py` để tạo một hóa đơn đã trả với Receipt PDF và một hóa đơn còn mở để tự thanh toán. Kết quả và link Checkout nằm trong `docs/local/gamevault-hardhat/sample.json`.
+
+Trong MetaMask, thêm Hardhat Local với RPC `http://127.0.0.1:8545`, Chain ID `31337` và ký hiệu `ETH`. Nhập khóa **Customer** từ `.env.wallets` trong thư mục demo rồi dùng Checkout ở cổng `5175`. Kiểm tra quote, xác nhận Approve nếu cần, sau đó xác nhận Pay. Mở **Hóa đơn đã thanh toán → Xem chứng từ → Xem biên lai PDF**. Chỉ sử dụng khóa test này trên Hardhat local.

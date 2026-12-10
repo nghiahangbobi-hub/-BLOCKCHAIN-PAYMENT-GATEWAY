@@ -1,4 +1,4 @@
-"""Stream verified InvoicePaid proofs from a configured Sepolia deployment."""
+"""Stream verified InvoicePaid proofs from a configured Gateway deployment."""
 
 import argparse
 import json
@@ -54,10 +54,10 @@ def _check_checkpoint(verifier, checkpoint, tip):
         raise CheckpointChainChanged(f'Checkpoint block {height} changed. Reconcile chain evidence before resuming.')
 
 
-def sync_checkpoint(verifier, store, checkpoint, tip):
+def sync_checkpoint(verifier, store, checkpoint, tip, batch_size=100):
     """Advance only across verified, stable ranges, including those with no payments."""
     while checkpoint.next_block <= tip:
-        last_block = min(checkpoint.next_block + 99, tip)
+        last_block = min(checkpoint.next_block + batch_size - 1, tip)
         last_hash = _block_hash(verifier, last_block)
         _check_checkpoint(verifier, checkpoint, tip)
         proofs = list(verifier.scan(checkpoint.next_block, last_block, require_complete=True))
@@ -76,11 +76,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from-block', type=int, help='First block for a new checkpoint or an observe-only scan')
     parser.add_argument('--interval', type=float, default=5, help='Seconds between polls')
+    parser.add_argument('--batch-size', type=int, default=100, help='Blocks per RPC log query (1–100)')
     parser.add_argument('--observe-only', action='store_true', help='Print proofs without using PostgreSQL')
     parser.add_argument('--once', action='store_true', help='Scan through the current tip and exit')
     args = parser.parse_args()
     if not isfinite(args.interval) or args.interval <= 0 or (args.from_block is not None and args.from_block < 0):
         parser.error('Expected a positive interval and a non-negative start block')
+    if not 1 <= args.batch_size <= 100:
+        parser.error('--batch-size must be between 1 and 100')
 
     load_dotenv()
     try:
@@ -103,12 +106,12 @@ def main():
                 if not announced:
                     print(f'Payment listener checkpoint: next block {checkpoint.next_block}.', file=sys.stderr, flush=True)
                     announced = True
-                sync_checkpoint(verifier, store, checkpoint, tip)
+                sync_checkpoint(verifier, store, checkpoint, tip, args.batch_size)
             else:
                 if next_block is None:
                     next_block = tip
                 while next_block <= tip:
-                    last_block = min(next_block + 99, tip)
+                    last_block = min(next_block + args.batch_size - 1, tip)
                     _emit(list(verifier.scan(next_block, last_block)))
                     next_block = last_block + 1
             if args.once:
