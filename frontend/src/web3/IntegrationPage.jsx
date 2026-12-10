@@ -83,7 +83,7 @@ export default function IntegrationPage({ role = 'all' }) {
       setMessage(result.status === 'allowance_sufficient' ? 'Allowance đã đủ. Đọc lại invoice/quote trước Pay.'
         : `Backend: ${attempt.status ?? 'Unknown'}. Đọc lại invoice hoặc kiểm tra attempt; không tự gửi lại.`)
     } catch (error) {
-      if (epoch === generation.current) setMessage(error.message === 'Cần phiên SIWE hợp lệ từ EPIC-04.' ? error.message
+      if (epoch === generation.current) setMessage(error.status === 401 ? 'Hãy ký đăng nhập ở giao diện Merchant hoặc Customer.'
         : 'Chưa hoàn tất thao tác. Kiểm tra Auth/RPC/DB, quote và ví. Nếu đã có attempt, chỉ kiểm tra lại; không gửi lại.')
     } finally { if (epoch === generation.current) setBusy(false) }
   }
@@ -120,7 +120,7 @@ export default function IntegrationPage({ role = 'all' }) {
       {reference && <><KeyValue label="Attempt cần phục hồi" value={reference.attemptId} /><KeyValue label="Tx hash" value={reference.txHash ?? 'Chưa lưu hash; không tự gửi lại'} /><Button disabled={busy || !wallet} onClick={() => transact('refresh')}>Kiểm tra attempt · không gửi giao dịch</Button></>}
       <p>Quantity mỗi dòng = 1. VND chỉ hiển thị sau khi có R snapshot đúng invoice từ backend; không lấy R hiện tại thay lịch sử.</p>
       {snapshot && <KeyValue label="VND tham khảo · snapshot" value={referenceVnd(snapshot.total_amount, snapshot.exchange_rate)} />}
-      <p>Ví kết nối không phải phiên SIWE. Backend phải có Auth EPIC-04, RPC và PostgreSQL; thiếu dependency sẽ chặn trước ký. Từ chối ký trước hash vẫn giữ attempt để xử lý phục hồi.</p>
+      <p>Để thử thao tác cần xác thực, hãy ký đăng nhập trên giao diện <a href="#/merchant/invoices">Merchant</a> hoặc <a href="#/customer/checkout">Customer</a> trước.</p>
       {message && <Notice tone="error" title={message} />}<a href="#/merchant">Về Merchant UI mẫu</a>
     </Card></section>
 }

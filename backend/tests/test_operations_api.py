@@ -100,12 +100,9 @@ def test_missing_integration_is_503_and_main_router_requires_real_auth():
     assert TestClient(app).get('/operations/invoices').status_code == 401
 
 
-def test_runtime_accepts_only_server_auth_hook_and_never_wallet_headers():
+def test_runtime_accepts_only_server_auth_hook_and_never_wallet_headers(monkeypatch):
     from app.main import app
     browser = TestClient(app)
     assert browser.get('/operations/session', headers={'X-Wallet': WALLET}).status_code == 401
-    app.state.wallet_auth = lambda request: Principal(WALLET, 11155111)  # explicit test-only server hook
-    try:
-        assert browser.get('/operations/session').json() == {'wallet': WALLET, 'chain_id': 11155111}
-    finally:
-        del app.state.wallet_auth
+    monkeypatch.setattr(app.state, 'wallet_auth', lambda request: Principal(WALLET, 11155111), raising=False)
+    assert browser.get('/operations/session').json() == {'wallet': WALLET, 'chain_id': 11155111}

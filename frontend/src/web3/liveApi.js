@@ -6,6 +6,19 @@ import { quoteView,walletData } from './liveModel.js'
 
 export { manifest }
 const fail = code => { throw Object.assign(Error(code),{ code }) }
+const auth = operationsClient({ base: '/api/auth' })
+let sessionChange = Promise.resolve()
+
+function changeSession(action) {
+  const pending = sessionChange.then(action)
+  sessionChange = pending.catch(() => {})
+  return pending
+}
+
+export function signOut() {
+  return changeSession(() => auth('logout', {}))
+}
+
 export function createLiveApi(ethereum = window.ethereum) {
   if (!ethereum) fail('missing_wallet')
   const provider = new BrowserProvider(ethereum)
@@ -19,6 +32,7 @@ export function createLiveApi(ethereum = window.ethereum) {
     return getAddress(accounts[0])
   }
   async function session(address) {
+    await sessionChange
     const current = await wallet()
     if (current !== getAddress(address)) fail('session_mismatch')
     const row = await api('session')
@@ -27,6 +41,21 @@ export function createLiveApi(ethereum = window.ethereum) {
   }
   return {
     provider, api, wallet, session,
+    async signIn(address, current) {
+      if (await wallet() !== getAddress(address)) fail('session_mismatch')
+      if (!current()) return
+      const { nonce, message } = await auth('challenge', { wallet: address, chain_id: manifest.chainId })
+      if (!current()) return
+      const signer = await provider.getSigner(address)
+      if (!current()) return
+      const signature = await signer.signMessage(message)
+      await changeSession(async () => {
+        if (!current()) return
+        if (await wallet() !== getAddress(address)) fail('session_mismatch')
+        if (current()) await auth('verify', { nonce, signature })
+      })
+      if (current()) return session(address)
+    },
     async invoice(id) { return read.readInvoice(id) },
     async checkout(id,address) {
       const result = await read.readInvoice(id)

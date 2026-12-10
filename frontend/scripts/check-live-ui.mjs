@@ -61,7 +61,7 @@ try {
     auth=false
     await page.goto(base+'#/merchant/invoices')
     await page.getByRole('button',{name:'Kết nối MetaMask',exact:true}).click()
-    await page.getByRole('alert').waitFor()
+    await page.getByRole('button',{name:'Ký đăng nhập',exact:true}).waitFor()
     await page.getByRole('button',{name:'Tạo hóa đơn',exact:true}).click()
     await page.getByLabel('Order ID',{exact:true}).fill('new-order')
     await page.getByRole('button',{name:'Kiểm tra hóa đơn',exact:true}).click()
@@ -94,7 +94,7 @@ try {
   unresolved=[{attempt_id:'00000000-0000-4000-8000-000000000001',draft_id:null,invoice_id:'1',chain_id:manifest.chainId,
     gateway_address:manifest.contracts.PaymentGateway.address.toLowerCase(),wallet_address:wallet,operation:'pay',status:'Unknown',tx_hash:hash}]
   await page.goto(base+'#/customer/checkout?invoice=1')
-  await page.getByRole('button',{name:/^(Kết nối MetaMask|Kiểm tra phiên ví)$/}).first().click()
+  await page.getByRole('button',{name:'Kết nối MetaMask',exact:true}).first().click()
   await page.getByRole('button',{name:'Chọn lần thử',exact:true}).click()
   await page.getByRole('button',{name:'Kiểm tra lại · không gửi giao dịch',exact:true}).click()
   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Kiểm tra lại · không gửi giao dịch'&&!b.disabled))

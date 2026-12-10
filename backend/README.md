@@ -1,5 +1,124 @@
 # Backend EPIC-03 — BPG-17 reader và BPG-15 draft
 
+## BPG-35 — Sign-In with Ethereum
+
+Apply [the auth-only schema](setup/epic04/001_siwe.sql) with the migration owner
+after EPIC-03. Keep the restricted runtime DSN in `PAYMENT_DATABASE_URL`.
+For local development set `SIWE_ORIGIN=http://127.0.0.1:5173`, restart FastAPI,
+and open that exact origin. Serve UI/API on the same HTTPS origin outside local development.
+
+The UI connects MetaMask, then explicitly asks the user to sign in. The API uses
+`POST /auth/challenge` (wallet and chain_id), `POST /auth/verify` (nonce and
+signature), `GET /operations/session` and `POST /auth/logout`. The browser sends
+cookies on the same origin. Challenges expire in five minutes. Sessions expire in
+60 minutes. The server stores only the hash of the opaque session token.
+The current signer flow supports Sepolia externally owned accounts.
+
+`DocumentAccess` checks private document actions against the verified invoice index,
+payment history or profile owner. The BPG-19 routes below apply this check before fetching
+private metadata or content, and return HTTP 403 if access is denied.
+
+## BPG-19 — Invoice and Merchant Profile documents
+
+Apply [the document schema](setup/epic04/002_documents.sql) after SIWE. Set
+`IPFS_RPC_ORIGIN` to a private Kubo RPC origin and
+`DOCUMENT_ENCRYPTION_KEY_HEX` to a stable, random 32-byte key encoded as 64 hex
+characters in the backend environment. Back up the key privately. Existing
+blocks require the original key. To create a fresh offline Kubo node for local
+development, run:
+
+```powershell
+docker run -d --name bpg-ipfs-local --restart unless-stopped -p 127.0.0.1:55001:5001 --mount type=volume,source=bpg-ipfs-local-data,target=/data/ipfs ipfs/kubo:v0.43.1 daemon --offline
+```
+
+- `PUT /documents/invoices/{gateway_address}/{invoice_id}` takes no invoice
+  fields. It uses the verified EPIC-03 invoice index and immutable draft snapshot.
+  The owning Merchant receives the canonical CID, including on retries.
+- `PUT /documents/merchant-profiles/{merchant_address}` takes `store_name`,
+  `identification` and `refund_policy`. The wallet comes from the SIWE session
+  and must match the resource. Submitting the same content returns the current CID.
+- `GET` on either resource returns the saved CID and decrypted JSON to authorized
+  wallets. Invoice access is limited to its Merchant and its verified payer.
+  Merchant Profile access is limited to its owner.
+
+All four calls use the same-origin SIWE cookie. Vite exposes them under
+`/api/documents/`. The public checkout uses its existing on-chain fields.
+The Merchant UI uploads Invoice JSON after successful create reconciliation,
+including when a pending create is recovered. The invoice details offer a
+document-only retry for failed or missing uploads. The Merchant Profile form
+creates and updates the private profile and lets the owner opt in or out of
+publishing the store name.
+Both complete documents are private in the current wire contract. Kubo receives
+only an AES-256-GCM block with a fresh nonce and context-bound authentication.
+PostgreSQL holds the mapping and metadata. Upload failure leaves the previous
+mapping intact. A block pinned before a subsequent PostgreSQL failure can remain
+in Kubo. Profile replacements retain old encrypted blocks until a retention
+policy is configured. Each encrypted document must fit Kubo's 2 MiB block limit.
+
+## BPG-20 / BPG-34 — Receipt PDF and handoff recovery
+
+Apply [the receipt schema](setup/epic04/003_receipts.sql), [the listener checkpoint schema](migrations/005_payment_listener_checkpoints.sql)
+and [the checkpoint runtime grants](setup/epic03/003_listener_checkpoint_access.sql) as migration owner.
+Use the BPG-19 Kubo and encryption settings and run these services from
+`backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.watch_payments
+.\.venv\Scripts\python.exe -m app.watch_receipts
+```
+
+Run each command in its own process. The payment listener writes verified
+evidence. The receipt worker discovers that evidence and the stored invoice
+snapshot in PostgreSQL, and then persists its handoff. `watch_receipts --once`
+processes one batch. Failed handoffs become eligible again after 30 seconds.
+Payments without historical amounts, payment time or the original R snapshot
+remain ineligible until that evidence is available.
+
+The listener records the next block per chain and Gateway in PostgreSQL.
+It commits the cursor and the verified payment proofs together, including when
+a range has zero payments. On first use it starts at the manifest's deployment
+block or at an explicit `--from-block`. Later launches resume the stored cursor.
+`watch_payments --once` scans through the current tip and exits.
+`--observe-only` uses an in-memory cursor and performs no database writes.
+For receipt processing, configure `PAYMENT_EVENT_HISTORY_FIELDS` before scanning.
+If the RPC temporarily cannot verify an observed event, the listener retries
+the same range. A changed checkpoint block hash stops the listener for evidence
+reconciliation. Existing payment and receipt records stay intact.
+
+- `GET /api/documents/receipts/{gateway_address}/{invoice_id}` looks up the
+  official Receipt ID, invoice identity and CID.
+- `PUT` on the same path requests or retries issuance. It takes no payment
+  fields. A repeated request returns the same official record.
+- `GET /api/documents/receipts/{gateway_address}/{invoice_id}/pdf` downloads
+  the decrypted PDF. Each route requires the owning Merchant or verified payer.
+
+The handoff acknowledgement and the official receipt commit in one PostgreSQL
+transaction following successful encrypted upload and pinning. Issuance
+serializes by invoice identity. A crash after IPFS upload can leave an encrypted
+block pinned without a canonical receipt. A missing upload or acknowledgement
+never changes blockchain payment status.
+
+## BPG-21 — Paid history and document views
+
+Apply [the catalog migration](migrations/004_bpg21_document_catalog.sql) and
+[the runtime grant](setup/epic04/004_public_profile_access.sql) after the BPG-19
+and receipt schemas. `GET /api/documents/history` lists verified payments where
+the SIWE wallet is the actual payer on its session chain. It reads PostgreSQL
+without calling IPFS. Each row identifies the invoice and indicates which
+documents have a saved CID.
+
+On Customer, open **Hóa đơn đã thanh toán** and expand a row to read its
+Invoice JSON or download the decrypted PDF. Merchant can open these documents
+from invoice details and view its own private Profile. The document views only
+send GET requests. A missing database mapping returns 404, a known CID missing
+from Kubo returns 503 with `document_block_missing`, and a Kubo timeout returns 504.
+
+`GET /api/documents/merchant-profiles/{merchant_address}/public` exposes the
+wallet address and store name only when the owner has opted in with
+`publish_store_name: true` on the Profile PUT. Existing profiles stay private
+until explicitly published. The profile identification and refund policy
+remain encrypted and restricted to the owner.
+
 ## I03 — operational persistence, 08/12/2026
 
 Phần mới dùng ba bảng trong migration 003 do người dùng cung cấp:

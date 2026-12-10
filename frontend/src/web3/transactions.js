@@ -14,7 +14,7 @@ export function operationsClient({ fetchImpl = globalThis.fetch, base = '/api/op
         credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     } catch { throw Error('Không kết nối được backend. Giữ attempt để phục hồi; không gửi lại.') }
-    if (!response.ok) throw Object.assign(Error(response.status === 401 ? 'Cần phiên SIWE hợp lệ từ EPIC-04.'
+    if (!response.ok) throw Object.assign(Error(response.status === 401 ? 'Cần phiên SIWE hợp lệ.'
       : response.status === 409 ? 'Đã có attempt hoặc dữ liệu xung đột. Kiểm tra lại kết quả, không gửi lại.'
         : 'Backend chưa sẵn sàng hoặc từ chối yêu cầu. Không gửi giao dịch.'),{ status:response.status,code:response.status===401?'auth_required':'api_error' })
     return response.json()

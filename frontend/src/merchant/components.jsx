@@ -19,11 +19,11 @@ export function Notice({ title, children, tone = 'info' }) {
   </div>
 }
 
-export function Field({ label, children, ...props }) {
+export function Field({ label, children, multiline = false, ...props }) {
   const id = useId()
-  return <label className="field" htmlFor={id}><span>{label}</span>
-    {children ?? <input id={id} {...props} />}
-  </label>
+  const Input = multiline ? 'textarea' : 'input'
+  if (children) return <label className="field" htmlFor={id}><span>{label}</span>{children}</label>
+  return <div className="field"><label htmlFor={id}>{label}</label><Input id={id} {...props} /></div>
 }
 
 export function KeyValue({ label, value }) {

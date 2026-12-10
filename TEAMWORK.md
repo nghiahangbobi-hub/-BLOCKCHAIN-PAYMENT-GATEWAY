@@ -75,20 +75,19 @@ API verify là đọc công khai và hiện không ghi DB. Listener giữ đư�
 
 ## Database và listener
 
-Điền PAYMENT_DATABASE_URL tới PostgreSQL của môi trường. Trước khi chạy listener, thực thi:
+Điền PAYMENT_DATABASE_URL tới PostgreSQL của môi trường. Áp [migration checkpoint](backend/migrations/005_payment_listener_checkpoints.sql) và [quyền runtime](backend/setup/epic03/003_listener_checkpoint_access.sql) bằng tài khoản migration trước khi chạy listener:
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.payment_store
-.\.venv\Scripts\python.exe -m app.watch_payments --from-block BLOCK_TRIEN_KHAI
+.\.venv\Scripts\python.exe -m app.watch_payments
 ```
 
-Thay BLOCK_TRIEN_KHAI bằng block đầu của deployment. Lệnh migrate chạy lại được và dùng transaction/khóa cho các migration của schema đó. Sau nâng cấp lên bản 05/12, chạy lại app.payment_store để thêm các cột tiền.
+Lần đầu listener lấy block triển khai từ manifest. Nếu manifest chưa có trường này, truyền `--from-block BLOCK_TRIEN_KHAI` để khởi tạo checkpoint.
 
 PAYMENT_EVENT_HISTORY_FIELDS ánh xạ merchant, customer, original_base_units, discount_base_units, paid_base_units sang tên field của InvoicePaid. Nếu Event chưa có đủ, để trống và chốt nguồn historical với EPIC-01/02. Không lấy tier hoặc quote hiện tại để tái tính payment cũ.
 
 Snapshot mới có decimals=2 và original_amount/discount_amount/paid_amount dạng string. Bảng bpg_verified_payments có payment_decimals, original_amount, discount_amount, paid_amount kiểu NUMERIC(78,2). Raw cũ và JSON lịch sử vẫn giữ để đối chiếu. Dữ liệu thiếu đơn vị chưa được tự quy đổi. Khi có bằng chứng cùng payment và đơn vị rõ ràng, replay bổ sung trường mới. Nếu raw/block/hash mâu thuẫn, worker dừng batch để kiểm tra.
 
-Mốc quét listener ở RAM. Khi khởi động lại, chọn --from-block thích hợp để đọc lại và bù khoảng dừng. Unique key xử lý replay. Phục hồi ACK biên lai và checkpoint/reorg nâng cao còn chờ phạm vi bàn giao.
+Listener lưu block kế tiếp theo chain và Gateway cùng bằng chứng thanh toán trong một giao dịch PostgreSQL. Khi khởi động lại, listener dùng checkpoint đã lưu. Unique key xử lý replay. Nếu hash block checkpoint đổi, listener dừng để đối soát bằng chứng đã lưu.
 
 ## Kiểm thử và demo
 

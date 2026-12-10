@@ -2,6 +2,7 @@
 
 import os
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
@@ -35,6 +36,15 @@ FIND_CONFLICT = """
 
 class PaymentEvidenceConflict(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class PaymentCheckpoint:
+    chain_id: int
+    gateway_address: str
+    start_block: int
+    next_block: int
+    last_block_hash: str | None
 
 
 def history_amounts(history):
@@ -82,12 +92,45 @@ class PaymentStore:
 
     def record_batch(self, proofs):
         """Return newly committed proofs, in input order."""
-        new_proofs = []
         with psycopg.connect(self.database_url, connect_timeout=5) as conn:
+            return [proof for proof in proofs if self._record(conn, proof)]
+
+    def checkpoint(self, chain_id, gateway_address, *, from_block=None):
+        """Read the deployment cursor or initialize it once from a known start block."""
+        key = (chain_id, gateway_address.lower())
+        with psycopg.connect(self.database_url, connect_timeout=5) as conn:
+            if from_block is not None:
+                conn.execute('''INSERT INTO bpg_payment_checkpoints (chain_id, gateway_address, start_block, next_block)
+                    VALUES (%s, %s, %s, %s) ON CONFLICT (chain_id, gateway_address) DO NOTHING''',
+                    (*key, from_block, from_block))
+            row = conn.execute('''SELECT start_block, next_block, last_block_hash FROM bpg_payment_checkpoints
+                WHERE (chain_id, gateway_address) = (%s, %s)''', key).fetchone()
+            return PaymentCheckpoint(*key, *row) if row else None
+
+    def commit_range(self, checkpoint, last_block, last_block_hash, proofs):
+        """Write a complete range atomically. None means a concurrent listener advanced it."""
+        key = (checkpoint.chain_id, checkpoint.gateway_address)
+        if last_block < checkpoint.next_block or re.fullmatch(r'0x[0-9a-f]{64}', last_block_hash) is None:
+            raise ValueError('Invalid end of the scanned payment range')
+
+        with psycopg.connect(self.database_url, connect_timeout=5) as conn:
+            updated = conn.execute('''UPDATE bpg_payment_checkpoints
+                SET next_block = %s, last_block_hash = %s, updated_at = now()
+                WHERE (chain_id, gateway_address) = (%s, %s) AND next_block = %s
+                  AND last_block_hash IS NOT DISTINCT FROM %s
+                RETURNING next_block''',
+                (last_block + 1, last_block_hash, *key, checkpoint.next_block, checkpoint.last_block_hash)).fetchone()
+            if updated is None:
+                return None
+            new_proofs = []
             for proof in proofs:
+                if ((proof['chain_id'], proof['gateway_address'].lower()) != key
+                        or not checkpoint.next_block <= proof['block_number'] <= last_block
+                        or (proof['block_number'] == last_block and proof['block_hash'].lower() != last_block_hash)):
+                    raise PaymentEvidenceConflict('Payment proof does not match the scanned range')
                 if self._record(conn, proof):
                     new_proofs.append(proof)
-        return new_proofs
+            return new_proofs
 
     @staticmethod
     def _record(conn, proof):

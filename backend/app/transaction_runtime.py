@@ -3,7 +3,8 @@
 import inspect
 import os
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
+from starlette.concurrency import run_in_threadpool
 from web3 import Web3
 
 from .gateway_adapter import GatewayAdapter, build_operational_service
@@ -12,11 +13,12 @@ from .operations_api import build_operations_router
 from .operations_models import Principal
 
 
-async def wallet_principal(request: Request):
+async def wallet_principal(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
     authenticate = getattr(request.app.state, 'wallet_auth', None)
     if not callable(authenticate):
         raise HTTPException(401, 'SIWE authentication is not configured')
-    result = authenticate(request)
+    result = await run_in_threadpool(authenticate, request)
     if inspect.isawaitable(result):
         result = await result
     if not isinstance(result, Principal):

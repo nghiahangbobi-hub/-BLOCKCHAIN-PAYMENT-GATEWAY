@@ -31,6 +31,10 @@ class InvalidPaymentHistory(Exception):
     pass
 
 
+class PaymentRangeUnavailable(Exception):
+    pass
+
+
 def load_history_mapping(event):
     setting = os.getenv('PAYMENT_EVENT_HISTORY_FIELDS')
     if not setting:
@@ -84,7 +88,7 @@ class PaymentVerifier:
         except (ValueError, KeyError, TypeError, StopIteration, Web3Exception) as error:
             raise PaymentConfigurationError('Invalid payment deployment or event configuration') from error
 
-    def verify(self, tx_hash, invoice_id, *, include_history=False):
+    def verify(self, tx_hash, invoice_id, *, include_history=False, expected_event=None):
         self.check_network()
         try:
             receipt = self.web3.eth.get_transaction_receipt(tx_hash)
@@ -93,8 +97,11 @@ class PaymentVerifier:
 
         if receipt.transactionHash != HexBytes(tx_hash):
             raise NoMatchingPayment('Receipt does not match the requested transaction')
-        if (receipt.get('to') or '').lower() != self.gateway.lower():
+        if expected_event is None and (receipt.get('to') or '').lower() != self.gateway.lower():
             raise NoMatchingPayment('Transaction was not sent to the configured gateway')
+        if expected_event is not None and (expected_event.blockHash != receipt.blockHash
+                or expected_event.blockNumber != receipt.blockNumber or expected_event.get('removed', False)):
+            return {'status': 'unconfirmed'}
         try:
             block = self.web3.eth.get_block(receipt.blockNumber)
         except BlockNotFound:
@@ -107,6 +114,8 @@ class PaymentVerifier:
         matches = []
         for log in receipt.logs:
             if not self.is_payment_log(log):
+                continue
+            if expected_event is not None and log.logIndex != expected_event.logIndex:
                 continue
             if (
                 log.transactionHash != receipt.transactionHash
@@ -160,18 +169,23 @@ class PaymentVerifier:
             'paid_at': datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
         }
 
-    def scan(self, from_block, to_block):
+    def scan(self, from_block, to_block, *, require_complete=False):
         """Read a bounded block range and verify each payment against its receipt."""
         if not 0 <= from_block <= to_block:
             raise ValueError('Expected a valid block range')
         self.check_network()
         for log in self.event.get_logs(from_block=from_block, to_block=to_block):
             try:
-                proof = self.verify(Web3.to_hex(log.transactionHash), self.invoice_id(log), include_history=True)
+                proof = self.verify(Web3.to_hex(log.transactionHash), self.invoice_id(log), include_history=True,
+                                    expected_event=log if require_complete else None)
             except NoMatchingPayment:
+                if require_complete:
+                    raise PaymentRangeUnavailable('InvoicePaid log did not match its canonical receipt') from None
                 continue
             if proof['status'] == 'verified':
                 yield proof
+            elif require_complete:
+                raise PaymentRangeUnavailable('InvoicePaid receipt is not canonical yet')
 
     def check_network(self):
         require_chain(self.web3, self.chain_id)

@@ -5,17 +5,20 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from requests.exceptions import RequestException, Timeout
 from web3.exceptions import Web3Exception
 
+from .documents import mount_documents
 from .gateway import PaymentConfigurationError
 from .invoice_read import InvalidInvoiceData, InvalidInvoiceId, InvoiceNotFound, InvoiceReader
 from .payment_verification import NoMatchingPayment, PaymentVerifier
 from .transaction_runtime import mount_transactions
+from .wallet_auth import mount_wallet_auth
 
 
 load_dotenv()
 app = FastAPI(title='Blockchain Payment Gateway API')
 
-# Fail closed until EPIC-04 configures app.state.wallet_auth(Request)->Principal.
+mount_wallet_auth(app)
 mount_transactions(app)
+mount_documents(app)
 
 
 @app.get('/health')
