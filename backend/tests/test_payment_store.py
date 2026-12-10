@@ -133,3 +133,137 @@ def test_conflicting_money_rejects_batch(database, proof, changes):
     with pytest.raises(PaymentEvidenceConflict):
         database.record_batch([dict(proof, historical_payment=history)])
     assert rows(database) == []
+
+
+def test_receipt_workers_recover_committed_payment_and_share_one_completion(database, proof, monkeypatch):
+    from types import SimpleNamespace
+
+    from eth_account import Account
+    from eth_account.messages import encode_defunct
+    from fastapi.testclient import TestClient
+
+    from app import document_api, document_receipts, main
+    from app.document_contracts import InvoiceDocument
+    from app.document_crypto import decrypt_document, encrypt_document
+    from app.document_reads import DocumentReadService
+    from app.document_receipts import ReceiptService
+    from app.document_store import DocumentCIDMapping, DocumentStore
+
+    monkeypatch.setenv('DOCUMENT_ENCRYPTION_KEY_HEX', 'ab' * 32)
+    canvas = document_receipts.Canvas
+    monkeypatch.setattr(document_receipts, 'Canvas', lambda *args, **kwargs: canvas(
+        *args, **kwargs, pageCompression=0,
+    ))
+    payer_wallet = Account.create()
+    merchant, customer = '0x' + '11' * 20, payer_wallet.address.lower()
+    history = {
+        'decimals': 2, 'original_base_units': '10005', 'discount_base_units': '1000',
+        'paid_base_units': '9005', 'merchant': merchant, 'customer': customer,
+        'paid_at': '2026-12-09T01:00:00Z',
+    }
+    database.record_batch([dict(proof, historical_payment=history)])
+    store = DocumentStore(database.database_url)
+    assert store.pending_receipt_identities() == []
+    invoice = InvoiceDocument(
+        identity={key: proof[key] for key in ('chain_id', 'gateway_address', 'invoice_id')},
+        merchant_address=merchant, order_id='ORDER-7', total_myusd='100.05',
+        r_snapshot_vnd_per_myusd='10',
+        items=[{'name': 'Fixture', 'quantity': '1', 'unit_price_myusd': '100.05'}],
+    )
+    context = {'document_type': 'invoice', **invoice.identity.model_dump()}
+    cipher = encrypt_document(invoice.model_dump_json().encode(), context).model_dump()
+    store.record_mapping(DocumentCIDMapping(
+        merchant_address=merchant, cid='invoice-cid', **context,
+    ))
+
+    class FixtureIPFS:
+        pins = []
+
+        def fetch_json(self, cid):
+            if cid == 'receipt-cid':
+                return self.pins[0]
+            assert cid == 'invoice-cid'
+            return cipher
+
+        def pin_json(self, envelope):
+            self.pins.append(envelope)
+            return 'receipt-cid'
+
+    ipfs = FixtureIPFS()
+    with ThreadPoolExecutor(2) as pool:
+        service_a = ReceiptService(store, ipfs)
+        service_b = ReceiptService(DocumentStore(database.database_url), ipfs)
+        first = pool.submit(service_a.complete, invoice.identity)
+        second = pool.submit(service_b.complete, invoice.identity)
+        assert first.result() == second.result() == service_a.lookup(invoice.identity)
+    assert len(ipfs.pins) == 1
+    pdf = decrypt_document(ipfs.pins[0], {**context, 'document_type': 'receipt'})
+    for expected in (b'100.05', b'10.00', b'90.05', b'901', proof['tx_hash'].encode()):
+        assert expected in pdf
+    assert store.pending_receipt_identities() == []
+    assert store.get_verified_payment_customer(
+        invoice.identity.chain_id, invoice.identity.gateway_address, invoice.identity.invoice_id,
+    ) == customer
+
+    for key, value in {
+        'PAYMENT_DATABASE_URL': database.database_url,
+        'AUTH_DOMAIN': 'testserver', 'AUTH_URI': 'http://testserver',
+        'AUTH_CHAIN_ID': str(invoice.identity.chain_id), 'SIWE_NONCE_TTL_SECONDS': '300',
+        'AUTH_SESSION_TTL_SECONDS': '3600', 'AUTH_COOKIE_SECURE': 'false',
+    }.items():
+        monkeypatch.setenv(key, value)
+    reader = SimpleNamespace(
+        chain_id=invoice.identity.chain_id,
+        getter=SimpleNamespace(address=invoice.identity.gateway_address),
+        read=lambda _: {'merchant': merchant, 'amount': '100.05', 'status': 'paid'},
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.invoice_reader, lambda: reader)
+    monkeypatch.setattr(document_api, 'document_read_service', lambda: DocumentReadService(store, ipfs))
+    client = TestClient(main.app)
+    receipt_url = (
+        f'/v1/documents/invoices/{invoice.identity.chain_id}/'
+        f'{invoice.identity.gateway_address}/{invoice.identity.invoice_id}/receipt'
+    )
+
+    def sign_in(wallet):
+        challenge = client.post('/v1/auth/challenge', json={'wallet_address': wallet.address})
+        assert challenge.status_code == 200
+        message = challenge.json()['message']
+        signature = wallet.sign_message(encode_defunct(text=message)).signature.hex()
+        payload = {'message': message, 'signature': '0x' + signature.removeprefix('0x')}
+        verified = client.post('/v1/auth/verify', json=payload)
+        assert verified.status_code == 200
+        operation_session = client.get('/operations/session')
+        assert operation_session.status_code == 200, operation_session.text
+        assert operation_session.json()['wallet'] == wallet.address.lower()
+        assert 'HttpOnly' in verified.headers['set-cookie']
+        assert client.post('/v1/auth/verify', json=payload).status_code == 401
+
+    assert client.get(receipt_url).status_code == 401
+    sign_in(Account.create())
+    denied = client.get(receipt_url)
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "resource_forbidden"
+    browser_headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+    denied_page = client.get(receipt_url, headers=browser_headers)
+    assert denied_page.status_code == 403
+    assert denied_page.headers["content-type"].startswith("text/html")
+    assert denied_page.headers["cache-control"] == "private, no-store"
+    assert denied_page.headers["vary"] == "Accept"
+    assert "Ví này không có quyền xem biên nhận" in denied_page.text
+    assert f'href="/?invoice={invoice.identity.invoice_id}">Quay lại Checkout</a>' in denied_page.text
+    assert client.get('/v1/documents/history').json() == []
+    sign_in(payer_wallet)
+    history_response = client.get('/v1/documents/history')
+    assert history_response.status_code == 200
+    assert history_response.json() == [{
+        'identity': invoice.identity.model_dump(), 'merchant_address': merchant,
+        'document_types': ['invoice', 'receipt'], 'receipt_available': True,
+    }]
+    download = client.get(receipt_url, headers=browser_headers)
+    assert download.status_code == 200
+    assert download.headers['content-type'] == 'application/pdf'
+    assert download.headers['cache-control'] == 'private, no-store'
+    assert download.content == pdf
+    assert client.post('/v1/auth/logout').status_code == 204
+    assert client.get(receipt_url).status_code == 401

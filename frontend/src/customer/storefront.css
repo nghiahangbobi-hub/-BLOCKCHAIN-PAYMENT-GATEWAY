@@ -1,0 +1,134 @@
+.storefront {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 42% 38%, #121a2a, #0e1525 75%);
+}
+.storefront-header,
+.storefront-footer {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding-inline: clamp(16px, 3.35vw, 52px);
+}
+.storefront-header {
+  min-height: 80px;
+  background: #1b2535;
+  border-bottom: 1px solid var(--border-soft);
+}
+.storefront-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: clamp(22px, 2.1vw, 32px);
+  font-weight: 700;
+}
+.storefront-mark {
+  width: clamp(30px, 3vw, 44px);
+  aspect-ratio: 1 / 1.05;
+  background: linear-gradient(135deg, #65a3ff, #2563eb 56%, #1656dd);
+  clip-path: polygon(50% 0, 96% 24%, 82% 38%, 50% 18%, 18% 36%, 18% 65%, 50% 82%, 79% 66%, 79% 60%, 48% 60%, 48% 45%, 96% 45%, 96% 75%, 50% 100%, 3% 75%, 3% 25%);
+}
+.storefront-network {
+  border-radius: 20px;
+  padding: 5px 14px;
+  background: #193876;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.storefront-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(16px, 3vw, 48px);
+  border-left: 1px solid var(--border);
+  padding-left: clamp(16px, 3vw, 44px);
+}
+.storefront-header nav a,
+.storefront-footer a,
+.storefront-breadcrumb a {
+  color: inherit;
+  text-decoration: none;
+}
+.storefront-header nav a { font-size: clamp(15px, 1.4vw, 21px); }
+.storefront-header nav a:hover,
+.storefront-footer a:hover,
+.storefront-breadcrumb a:hover { text-decoration: underline; }
+.storefront-account { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.storefront-account > .button { min-height: 48px; white-space: nowrap; }
+.storefront-wallet-icon {
+  position: relative;
+  width: 19px;
+  height: 15px;
+  margin-right: 8px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.storefront-wallet-icon::after {
+  position: absolute;
+  content: '';
+  right: -3px;
+  top: 3px;
+  width: 7px;
+  height: 5px;
+  background: var(--primary);
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.storefront-main {
+  flex: 1;
+  padding: 32px clamp(16px, 3.35vw, 52px);
+}
+.storefront-main--home { display: grid; place-items: center; }
+.storefront-breadcrumb { display: flex; gap: 12px; color: var(--muted); font-size: 18px; margin-bottom: 12px; }
+.storefront-breadcrumb strong { color: var(--text); }
+.storefront-feature {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+  margin-bottom: clamp(24px, 6vw, 90px);
+}
+.storefront-feature img {
+  width: min(100%, 500px, 62svh);
+  height: auto;
+  object-fit: contain;
+  mask-image: radial-gradient(ellipse 60% 60% at center, black 74%, transparent 100%);
+}
+.checkout-loading { padding: 32px; }
+.storefront-feature h2 { font-size: clamp(24px, 3vw, 42px); line-height: 1.15; font-weight: 750; }
+.storefront-loading { display: flex; gap: 16px; }
+.storefront-loading i { width: 16px; aspect-ratio: 1; border-radius: 50%; background: var(--primary); }
+.storefront-home { display: grid; justify-items: center; gap: 36px; width: 100%; text-align: center; }
+.storefront-home h1 { font-size: clamp(28px, 4vw, 48px); line-height: 1.15; }
+.storefront-games { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
+.storefront-game {
+  width: min(280px, calc(100vw - 32px));
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.storefront-game:hover { border-color: var(--focus); background: var(--surface-hover); }
+.storefront-game img { display: block; width: 100%; height: 160px; object-fit: cover; }
+.storefront-game strong { display: block; padding: 16px 20px; font-size: 22px; }
+.storefront-footer {
+  min-height: 80px;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: 16px;
+}
+@media (max-width: 850px) {
+  .storefront-header { flex-wrap: wrap; gap: 12px; padding-block: 12px; }
+  .storefront-header nav { border-left: 0; padding-left: 0; order: 1; width: 100%; }
+}
+@media (max-width: 560px) {
+  .storefront-account { margin-left: 0; flex-wrap: wrap; }
+  .storefront-footer { flex-wrap: wrap; gap: 8px 24px; padding-block: 14px; }
+}

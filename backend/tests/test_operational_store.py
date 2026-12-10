@@ -142,6 +142,10 @@ def test_create_commit_index_atomic_and_retry_after_restart(operational_db):
     assert restarted.get_attempt(ACTOR, attempt['attempt_id'])['status'] == 'Success'
     assert len(restarted.list_invoices(ACTOR, G)) == 1
     assert restarted.list_invoices(Principal(U, C), G) == []
+    indexed = restarted.list_invoices(ACTOR, G)[0]
+    draft = restarted.get_indexed_draft(ACTOR, G, indexed['invoice_id'])
+    assert draft['items'] == ITEMS
+    assert restarted.get_indexed_draft(Principal(U, C), G, indexed['invoice_id']) is None
     assert restarted.list_invoices(ACTOR, '0x' + 'dd' * 20) == []
     assert create_attempt(restarted, restarted.get_draft(ACTOR, attempt['draft_id']), attempt['attempt_id'])['invoice_id'] == confirmed['invoice_id']
 

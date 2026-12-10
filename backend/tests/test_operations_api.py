@@ -101,11 +101,10 @@ def test_missing_integration_is_503_and_main_router_requires_real_auth():
 
 
 def test_runtime_accepts_only_server_auth_hook_and_never_wallet_headers():
-    from app.main import app
-    browser = TestClient(app)
+    from app.transaction_runtime import mount_transactions
+    runtime = FastAPI()
+    mount_transactions(runtime)
+    browser = TestClient(runtime)
     assert browser.get('/operations/session', headers={'X-Wallet': WALLET}).status_code == 401
-    app.state.wallet_auth = lambda request: Principal(WALLET, 11155111)  # explicit test-only server hook
-    try:
-        assert browser.get('/operations/session').json() == {'wallet': WALLET, 'chain_id': 11155111}
-    finally:
-        del app.state.wallet_auth
+    runtime.state.wallet_auth = lambda request: Principal(WALLET, 11155111)
+    assert browser.get('/operations/session').json() == {'wallet': WALLET, 'chain_id': 11155111}

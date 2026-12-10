@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from requests.exceptions import RequestException, Timeout
 from web3.exceptions import Web3Exception
 
+from .document_api import invoice_reader, router as document_router, wallet_auth
 from .gateway import PaymentConfigurationError
 from .invoice_read import InvalidInvoiceData, InvalidInvoiceId, InvoiceNotFound, InvoiceReader
 from .payment_verification import NoMatchingPayment, PaymentVerifier
@@ -14,8 +15,9 @@ from .transaction_runtime import mount_transactions
 load_dotenv()
 app = FastAPI(title='Blockchain Payment Gateway API')
 
-# Fail closed until EPIC-04 configures app.state.wallet_auth(Request)->Principal.
+app.state.wallet_auth = wallet_auth
 mount_transactions(app)
+app.include_router(document_router)
 
 
 @app.get('/health')
@@ -44,13 +46,6 @@ def verify_payment(
         raise HTTPException(504, 'Blockchain RPC timed out') from error
     except (PaymentConfigurationError, RequestException, Web3Exception) as error:
         raise HTTPException(503, 'Blockchain RPC or payment verification is unavailable') from error
-
-
-def invoice_reader():
-    try:
-        return InvoiceReader.from_config()
-    except PaymentConfigurationError as error:
-        raise HTTPException(503, 'Invoice lookup is not configured') from error
 
 
 @app.get('/invoices')

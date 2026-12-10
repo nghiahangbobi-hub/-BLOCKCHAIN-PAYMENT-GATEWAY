@@ -1,4 +1,4 @@
-﻿@font-face {
+@font-face {
   font-family: Inter;
   src: url('/fonts/InterVariable.woff2') format('woff2');
   font-weight: 100 900;
@@ -18,6 +18,8 @@
   -webkit-font-smoothing: antialiased;
   --background: #0f172a;
   --surface: #1e293b;
+  --surface-hover: #334155;
+  --border-soft: rgb(148 163 184 / 24%);
   --text: #f8fafc;
   --muted: #cbd5e1;
   --primary: #2563eb;

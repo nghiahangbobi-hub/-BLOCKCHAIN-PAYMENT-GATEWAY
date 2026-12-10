@@ -13,6 +13,7 @@ export function displayError(error) {
     unresolved: 'Còn attempt chưa rõ kết quả. Kiểm tra trạng thái, không gửi lại.',
     invalid_invoice: 'Nhập invoice ID số nguyên dương hợp lệ.',
   }
+  if (error?.status === 404) return known.invoice_not_found
   return known[error?.code] || (error?.message === 'Cần phiên SIWE hợp lệ từ EPIC-04.' ? known.auth_required
     : 'Chưa hoàn tất thao tác. Kiểm tra kết nối/phiên ví và đọc lại; giữ attempt để phục hồi.')
 }

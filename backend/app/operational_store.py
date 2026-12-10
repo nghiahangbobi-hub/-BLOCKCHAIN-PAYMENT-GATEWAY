@@ -98,6 +98,16 @@ class OperationalStore:
         with self.transaction() as conn:
             return self._owned(conn.execute('SELECT * FROM bpg_transaction_attempts WHERE attempt_id=%s', (uuid_value(attempt_id),)).fetchone(), principal)
 
+    def get_indexed_draft(self, principal, gateway, invoice_id):
+        with self.transaction() as conn:
+            return conn.execute(
+                """SELECT d.order_id, d.items, d.total_amount, d.exchange_rate
+                   FROM bpg_invoice_index AS i
+                   JOIN bpg_invoice_drafts AS d USING (draft_id)
+                   WHERE i.chain_id = %s AND i.gateway_address = %s AND i.merchant_address = %s AND i.invoice_id = %s""",
+                (principal.chain_id, address(gateway), principal.wallet, identifier(invoice_id)),
+            ).fetchone()
+
     def list_invoices(self, principal, gateway):
         with self.transaction() as conn:
             return conn.execute('''SELECT * FROM bpg_invoice_index

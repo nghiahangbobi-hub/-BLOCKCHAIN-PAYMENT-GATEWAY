@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createLiveApi, manifest } from './liveApi.js'
+import { observeMetaMask } from './metamask.js'
+import { documentRequest, invoiceDocumentPath, signWalletSession } from './documents.js'
 import { referenceCache } from './liveContext.js'
 import { displayError, recoveryState } from './liveModel.js'
 
@@ -12,6 +14,9 @@ export function useLivePayment() {
   const [busy,setBusy] = useState(false), [message,setMessage] = useState(null)
   const generation = useRef(0), lock = useRef(false), walletRef = useRef(null)
   const selected = useRef(null)
+  const providerRef = useRef(null)
+  const revocation = useRef(Promise.resolve())
+  const liveApi = () => createLiveApi(providerRef.current)
   function cache() { return referenceCache(manifest,localStorage) }
   async function run(action) {
     if (lock.current) return
@@ -31,20 +36,32 @@ export function useLivePayment() {
       setWallet(null); setAuthenticated(false); setView(null); setSnapshot(null); setInvoices([]); setUnresolved([])
       setReference(null); setAttempt(null); setBusy(false); setMessage('Ví/mạng đã thay đổi. Kết nối lại và đọc dữ liệu mới; không kế thừa phiên cũ.')
       setNfts(null)
+      revocation.current = documentRequest('auth/logout', {}).catch(() => {})
     }
-    const provider = window.ethereum
-    provider?.on?.('accountsChanged',reset); provider?.on?.('chainChanged',reset)
-    const invalidate = () => { generation.current++; lock.current=false }
-    return () => { invalidate(); provider?.removeListener?.('accountsChanged',reset); provider?.removeListener?.('chainChanged',reset) }
+    const stop = observeMetaMask(window, provider => {
+      providerRef.current = provider
+      provider.on?.('accountsChanged', reset)
+      provider.on?.('chainChanged', reset)
+    })
+    const invalidate = () => { generation.current++; lock.current = false }
+    return () => {
+      const provider = providerRef.current
+      invalidate()
+      providerRef.current = null
+      stop()
+      provider?.removeListener?.('accountsChanged', reset)
+      provider?.removeListener?.('chainChanged', reset)
+    }
   },[])
 
   async function connect() {
     return run(async current => {
-      const api = createLiveApi(), address = await api.wallet(true)
+      const api = liveApi(), address = await api.wallet(true)
       const balance = await api.provider.getBalance(address)
       if (!current()) return
       walletRef.current=address; setWallet({ address,ethWei:balance.toString() }); setAuthenticated(false)
-      setInvoices([]); setUnresolved([]); setSnapshot(null); setAttempt(null); setView(null)
+      setInvoices([]); setUnresolved([]); setSnapshot(null); setAttempt(null)
+      setView(currentView => currentView?.state === 'public' ? currentView : null)
       setNfts(null)
       setReference(cache().read(address))
       try {
@@ -53,7 +70,32 @@ export function useLivePayment() {
         setAuthenticated(true)
         const rows = await api.merchant(address)
         if (current()) { setInvoices(rows.invoices); setUnresolved(rows.unresolved) }
+        const id = selected.current
+        if (id && current()) {
+          const result = await api.checkout(id, address)
+          if (current() && selected.current === id) setView(result)
+        }
       } catch (error) { if (current()) { if(error.status===401)setAuthenticated(false); setMessage(displayError(error)) } }
+    })
+  }
+
+  async function signIn() {
+    return run(async current => {
+      const api = liveApi(), address = walletRef.current
+      if (!address) return
+      await revocation.current
+      await signWalletSession(api, address)
+      if (!current()) return
+      setAuthenticated(true)
+      const rows = await api.merchant(address)
+      if (!current()) return
+      setInvoices(rows.invoices)
+      setUnresolved(rows.unresolved)
+      const id = selected.current
+      if (id) {
+        const result = await api.checkout(id, address)
+        if (current() && selected.current === id) setView(result)
+      }
     })
   }
 
@@ -61,7 +103,17 @@ export function useLivePayment() {
     selected.current=id
     setView(null); setSnapshot(null)
     return run(async current => {
-      const api = createLiveApi()
+      if (!walletRef.current) {
+        const { public: data } = await documentRequest(invoiceDocumentPath(manifest, id))
+        if (!current() || selected.current !== id) return
+        const invoice = {
+          invoiceId: data.identity.invoice_id, gatewayAddress: data.identity.gateway_address, merchant: data.merchant_address,
+          originalAmount: data.original_myusd, status: data.status,
+        }
+        setView({ state: 'public', invoice, quote: null })
+        return
+      }
+      const api = liveApi()
       const result = await api.checkout(id,walletRef.current)
       if (!current() || selected.current!==id) return
       setView(result)
@@ -81,7 +133,7 @@ export function useLivePayment() {
 
   async function readMerchant() {
     return run(async current => {
-      const api = createLiveApi(), address = walletRef.current
+      const api = liveApi(), address = walletRef.current
       await api.session(address)
       const result = await api.merchant(address)
       if (current()) { setAuthenticated(true); setInvoices(result.invoices); setUnresolved(result.unresolved) }
@@ -90,7 +142,7 @@ export function useLivePayment() {
 
   async function transact(operation,draft) {
     return run(async current => {
-      const api=createLiveApi(), address=walletRef.current
+      const api=liveApi(), address=walletRef.current
       if (!address || !authenticated) throw Object.assign(Error(),{ code:'auth_required' })
       if (reference || unresolved.length) throw Object.assign(Error(),{ code:'unresolved' })
       const flow = api.transactions(ref => { cache().save(ref); if(current()) setReference(ref) })
@@ -120,7 +172,7 @@ export function useLivePayment() {
 
   async function recover(candidate=reference,manualHash='') {
     return run(async current => {
-      const api=createLiveApi(),address=walletRef.current
+      const api=liveApi(),address=walletRef.current
       const ref=manualHash ? { ...candidate,txHash:manualHash } : candidate
       if (!ref) return
       // Selection/cache isn't authoritative; backend verifies the authenticated resource and evidence.
@@ -148,8 +200,8 @@ export function useLivePayment() {
   }
   function clearInvoice() { selected.current=null;setView(null);setSnapshot(null) }
   async function readNfts() {
-    return run(async current=>{const result=await createLiveApi().nfts(walletRef.current,current);if(current())setNfts(result)})
+    return run(async current=>{const result=await liveApi().nfts(walletRef.current,current);if(current())setNfts(result)})
   }
   return { wallet,authenticated,view,snapshot,invoices,unresolved,reference,attempt,busy,message,nfts,
-    connect,readInvoice,readMerchant,transact,recover,chooseAttempt,clearInvoice,readNfts }
+    connect,signIn,readInvoice,readMerchant,transact,recover,chooseAttempt,clearInvoice,readNfts }
 }
