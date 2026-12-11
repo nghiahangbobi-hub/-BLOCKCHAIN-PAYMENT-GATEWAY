@@ -119,7 +119,7 @@ class MarketplaceStore:
                     (request_id,product_id,customer_wallet,expected_payer,merchant_wallet,price_snapshot,product_snapshot,status,chain_id,gateway_address,draft_id)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,'AWAITING_INVOICE',%s,%s,%s) RETURNING *''',
                     (row['request_id'],row['product_id'],row['customer_wallet'],row['customer_wallet'],row['merchant_wallet'],
-                     row['price_snapshot'],row['product_snapshot'],chain_id,gateway_address,draft_id)).fetchone()
+                     row['price_snapshot'],Jsonb(row['product_snapshot']),chain_id,gateway_address,draft_id)).fetchone()
                 reservation = conn.execute('''INSERT INTO bpg_marketplace_reservations
                     (product_id,request_id,order_id,status) VALUES (%s,%s,%s,'ACTIVE') RETURNING *''',
                     (row['product_id'],row['request_id'],order['order_id'])).fetchone()
