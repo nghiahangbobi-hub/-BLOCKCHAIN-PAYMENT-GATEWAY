@@ -12,6 +12,7 @@ from .invoice_read import InvalidInvoiceData, InvalidInvoiceId, InvoiceNotFound,
 from .payment_verification import NoMatchingPayment, PaymentVerifier
 from .transaction_runtime import mount_transactions
 from .wallet_auth import mount_wallet_auth
+from .marketplace_api import build_marketplace_router
 
 
 load_dotenv()
@@ -19,6 +20,7 @@ app = FastAPI(title='Blockchain Payment Gateway API')
 
 mount_wallet_auth(app)
 mount_transactions(app)
+app.include_router(build_marketplace_router())
 mount_documents(app)
 app.include_router(catalog_router)
 

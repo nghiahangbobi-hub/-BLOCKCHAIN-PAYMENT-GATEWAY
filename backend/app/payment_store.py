@@ -130,7 +130,35 @@ class PaymentStore:
                     raise PaymentEvidenceConflict('Payment proof does not match the scanned range')
                 if self._record(conn, proof):
                     new_proofs.append(proof)
+                    self._project_marketplace_payment(conn, proof)
             return new_proofs
+
+    @staticmethod
+    def _project_marketplace_payment(conn, proof):
+        """Project verified payment evidence without changing chain-owned invoice state."""
+        history = proof.get('historical_payment') or {}
+        actual = history.get('customer')
+        if not isinstance(actual, str) or not re.fullmatch(r'0x[0-9a-fA-F]{40}', actual):
+            return
+        row = conn.execute('''SELECT order_id, expected_payer FROM bpg_marketplace_orders
+            WHERE chain_id=%s AND gateway_address=%s AND invoice_id=%s FOR UPDATE''',
+            (proof['chain_id'], proof['gateway_address'].lower(), proof['invoice_id'])).fetchone()
+        if not row:
+            return
+        actual = actual.lower()
+        if actual == row[1].lower():
+            conn.execute('''UPDATE bpg_marketplace_orders
+                SET status='PAID', actual_payer=%s, verified_tx_hash=%s, payment_review_reason=NULL, updated_at=statement_timestamp()
+                WHERE order_id=%s AND status IN ('AWAITING_PAYMENT','PAYMENT_REVIEW')''',
+                (actual, proof['tx_hash'].lower(), row[0]))
+            conn.execute('''UPDATE bpg_marketplace_reservations SET status='CONSUMED',consumed_at=statement_timestamp()
+                WHERE order_id=%s AND status='ACTIVE' ''', (row[0],))
+        else:
+            conn.execute('''UPDATE bpg_marketplace_orders
+                SET status='PAYMENT_REVIEW', actual_payer=%s, verified_tx_hash=%s,
+                    payment_review_reason='actual_payer_mismatch', updated_at=statement_timestamp()
+                WHERE order_id=%s AND status IN ('AWAITING_PAYMENT','PAYMENT_REVIEW')''',
+                (actual, proof['tx_hash'].lower(), row[0]))
 
     @staticmethod
     def _record(conn, proof):
