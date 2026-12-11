@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createTransactions, operationsClient } from '../src/web3/transactions.js'
+import { createTransactions, operationsClient } from '../src/integrations/web3/transactions.js'
 
 const manifest = JSON.parse(readFileSync(new URL('../../contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json', import.meta.url)))
 const wallet = '0x1212121212121212121212121212121212121212'
@@ -45,6 +45,16 @@ test('create commits snapshot and attempt before signing, caches hash before att
   assert.equal(attach.method, 'PUT')
   assert.equal(attach.body.tx_hash, hash)
   assert.equal(f.references.at(-1).txHash, hash)
+})
+
+test('explicit create after cancellation retains the original draft ID with a new attempt', async () => {
+  const f = fixture()
+  await createTransactions({ manifest, ...f }).send({ ...input, existingDraftId: 'original-draft' })
+  const prepared = f.calls.find(call => call.path === 'prepare-create').body
+  assert.equal(prepared.draft_id, 'original-draft')
+  assert.equal(prepared.attempt_id, 'id-1')
+  assert.equal(f.references.at(-1).draftId, 'original-draft')
+  assert.equal(f.calls.filter(call => call.path === 'SIGN').length, 1)
 })
 
 test('auth failure, commit failure and altered snapshot never open signer', async () => {

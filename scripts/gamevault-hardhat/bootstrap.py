@@ -37,8 +37,8 @@ with psycopg.connect(db.format('postgres', postgres['POSTGRES_PASSWORD']), conne
 
 merchant, customer = Account.create(), Account.create()
 for wallet in (merchant, customer):
-    funded = web3.provider.make_request('hardhat_setBalance', [wallet.address, hex(web3.to_wei(100, 'ether'))])
-    if 'error' in funded or web3.eth.get_balance(wallet.address) != web3.to_wei(100, 'ether'):
+    funded = web3.provider.make_request('hardhat_setBalance', [wallet.address, hex(web3.to_wei(1_000, 'ether'))])
+    if 'error' in funded or web3.eth.get_balance(wallet.address) != web3.to_wei(1_000, 'ether'):
         raise SystemExit('Hardhat failed to fund a demo wallet.')
 
 deployer = web3.eth.accounts[0]
@@ -84,4 +84,4 @@ settings.update(GAMEVAULT_NETWORK='hardhat', HARDHAT_RPC_URL=rpc,
 (root / 'frontend' / '.env.gamevault-local').write_text(
     'GAMEVAULT_MANIFEST=../docs/local/gamevault-hardhat/deployment.json\nGAMEVAULT_API_ORIGIN=http://127.0.0.1:8001\n', encoding='ascii')
 print(f'Merchant {merchant.address}\nCustomer {customer.address}\nMyUSD {token.address}\nGateway {gateway.address}')
-print('Funding: 100 Hardhat ETH in each wallet and 10000.00 MyUSD in the Customer wallet.')
+print('Funding: 1000 Hardhat ETH in each wallet and 10000.00 MyUSD in the Customer wallet.')

@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { scenarios, scenarioHash } from '../src/merchant/scenarios.js'
+import { scenarios, scenarioHash } from '../src/dev/merchant/scenarios.js'
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
-const base = process.env.MERCHANT_BASE_URL || 'http://127.0.0.1:5173/'
+const base = process.env.MERCHANT_BASE_URL || 'http://127.0.0.1:5173/dev.html'
 const output = new URL('../visual-checks/', import.meta.url)
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ channel: 'msedge', headless: true })

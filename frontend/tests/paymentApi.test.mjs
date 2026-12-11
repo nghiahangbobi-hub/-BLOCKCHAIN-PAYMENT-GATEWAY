@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Interface, ZeroAddress, getAddress } from 'ethers'
-import { createPaymentApi } from '../src/services/paymentApi.js'
-import { createReadIntegration } from '../src/web3/readIntegration.js'
-import { loadDeployment } from '../src/web3/loadDeployment.js'
+import { createPaymentApi } from '../src/integrations/api/paymentApi.js'
+import { createReadIntegration } from '../src/integrations/web3/readIntegration.js'
+import { loadDeployment } from '../src/integrations/web3/loadDeployment.js'
 
 // ABI and addresses below are controlled fixtures, not a deployment.
 const gateway = getAddress('0x' + '11'.repeat(20))

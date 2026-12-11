@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { quantityIsOne, referenceVnd } from '../src/web3/invoicePolicy.js'
-import { draftTotal } from '../src/merchant/scenarios.js'
+import { quantityIsOne, referenceVnd } from '../src/features/invoices/model/invoicePolicy.js'
+import { draftTotal } from '../src/features/invoices/model/draft.js'
 
 test('Quantity-A rejects invalid quantities and allows multiple distinct account rows', () => {
   for (const quantity of [undefined, null, 1, '0', '-1', '0.5', '2', 'NaN', '', '1e0']) {

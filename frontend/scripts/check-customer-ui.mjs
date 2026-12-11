@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { customerViews } from '../src/customer/views.js'
+import { customerViews } from '../src/dev/customer/views.js'
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
@@ -14,7 +14,7 @@ page.on('request', request => {
 page.on('pageerror', error => errors.push(error.message))
 page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`) })
 const checks = []
-const base = 'http://127.0.0.1:5173/'
+const base = 'http://127.0.0.1:5173/dev.html'
 const output = new URL('../visual-checks/customer/', import.meta.url)
 await mkdir(output, { recursive: true })
 try {

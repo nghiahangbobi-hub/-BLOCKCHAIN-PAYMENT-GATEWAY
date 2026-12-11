@@ -36,7 +36,16 @@ docker run -d --name gamevault-hardhat-db --env-file "$demoDir/.env.postgres" -p
 docker run -d --name gamevault-hardhat-ipfs -p 127.0.0.1:55002:5001 --mount type=volume,source=gamevault-hardhat-ipfs,target=/data/ipfs ipfs/kubo:v0.43.1 daemon --offline
 ```
 
-Trong terminal riêng ở `contracts/`, chạy `npx hardhat node --network hardhatMainnet --hostname 127.0.0.1 --port 8545`. Giữ node chạy trong suốt demo vì chain local lưu trong bộ nhớ. Từ thư mục gốc, chạy `.\backend\.venv\Scripts\python.exe scripts/gamevault-hardhat/bootstrap.py` để áp schema local, deploy contract và cấp 10.000 MyUSD cho Customer. Mỗi ví test nhận 100 ETH local để trả gas.
+Trong terminal riêng ở `contracts/`, chạy `npx hardhat node --network hardhatMainnet --hostname 127.0.0.1 --port 8545`. Giữ node chạy trong suốt demo vì chain local lưu trong bộ nhớ. Từ thư mục gốc, chạy `.\backend\.venv\Scripts\python.exe scripts/gamevault-hardhat/bootstrap.py` để áp schema local, deploy contract và cấp 10.000 MyUSD cho Customer. Mỗi ví Merchant và Customer nhận 1.000 ETH local để trả gas.
+
+Nếu demo đã khởi tạo, giữ nguyên node và DB hiện có, không chạy lại bootstrap. Từ thư mục gốc, dùng lệnh sau để đọc đúng hai địa chỉ trong `docs/local/gamevault-hardhat/deployment.json` và bổ sung số dư lên ít nhất 1.000 ETH/ví (ví đã đủ sẽ giữ nguyên):
+
+```powershell
+python scripts/gamevault-hardhat/fund_wallets.py --check
+python scripts/gamevault-hardhat/fund_wallets.py
+```
+
+Script chỉ kết nối RPC `http://127.0.0.1:8545`, xác minh client Hardhat, Chain ID `31337` và contract demo vẫn tồn tại trước khi gọi `hardhat_setBalance`, rồi đọc lại số dư bằng `eth_getBalance`. Lệnh `--check` chỉ kiểm tra và đọc số dư. Script không dùng private key, không thay đổi MyUSD, Sepolia hoặc DB. Nếu RPC không hoạt động hoặc thiếu contract cũ, dừng để kiểm tra node hiện có; không khởi động node mới để thay thế chain demo đang dùng.
 
 Chạy mỗi lệnh trong một terminal riêng.
 

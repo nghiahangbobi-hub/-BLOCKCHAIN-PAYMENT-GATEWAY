@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { displayError,invoiceView,quoteView,recoveryState,walletData } from '../src/web3/liveModel.js'
+import { displayError,invoiceView,quoteView,recoveryState,walletData } from '../src/features/transactions/model/transactionModel.js'
 
 test('cache, wallet rejection and missing hash do not establish chain failure or release guard',()=>{
   const ref={phase:'wallet_rejected'}
@@ -22,7 +22,7 @@ test('live view retains historical payment rather than a current quote',()=>{
 test('provider exception contents never appear in UI errors',()=>{
   const message=displayError(Error('https://secret:password@rpc.invalid'))
   assert.equal(message.includes('password'),false)
-  assert.match(displayError({code:'auth_required'}),/SIWE/)
+  assert.match(displayError({code:'auth_required'}),/chưa được xác thực/)
 })
 
 test('wallet list rejects foreign gateway, wallet and terminal attempts rather than rendering stale data',()=>{

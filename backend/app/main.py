@@ -6,6 +6,7 @@ from requests.exceptions import RequestException, Timeout
 from web3.exceptions import Web3Exception
 
 from .documents import mount_documents
+from .catalog_api import router as catalog_router
 from .gateway import PaymentConfigurationError
 from .invoice_read import InvalidInvoiceData, InvalidInvoiceId, InvoiceNotFound, InvoiceReader
 from .payment_verification import NoMatchingPayment, PaymentVerifier
@@ -19,6 +20,7 @@ app = FastAPI(title='Blockchain Payment Gateway API')
 mount_wallet_auth(app)
 mount_transactions(app)
 mount_documents(app)
+app.include_router(catalog_router)
 
 
 @app.get('/health')

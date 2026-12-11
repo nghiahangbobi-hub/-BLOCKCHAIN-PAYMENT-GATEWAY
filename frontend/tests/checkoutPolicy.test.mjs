@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assessCheckout } from '../src/services/checkoutPolicy.js'
+import { assessCheckout } from '../src/features/checkout/model/checkoutPolicy.js'
 
 const input = {
   invoiceExists: true,

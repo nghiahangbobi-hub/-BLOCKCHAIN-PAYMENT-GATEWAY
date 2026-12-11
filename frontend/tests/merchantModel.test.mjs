@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { draftTotal, invoiceStatusFor, scenarioFromHash, scenarioHash } from '../src/merchant/scenarios.js'
+import { draftTotal, invoiceStatusFor, scenarioFromHash, scenarioHash } from '../src/dev/merchant/scenarios.js'
 
 test('withdraw pending and failed retain Paid; only confirmed fixture is Withdrawn', () => {
   for (const id of ['M04', 'M04a', 'M04c', 'M03b', 'M03c']) {

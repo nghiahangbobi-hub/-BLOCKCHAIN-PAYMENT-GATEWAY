@@ -1,5 +1,115 @@
 # Backend EPIC-03 — BPG-17 reader và BPG-15 draft
 
+## Catalog SQL — 3 presentation tables
+
+Apply [001_games.sql](setup/catalog/001_games.sql),
+[002_products.sql](setup/catalog/002_products.sql) and
+[003_product_images.sql](setup/catalog/003_product_images.sql), in that order,
+as the migration owner in **one explicit transaction**. These files have no
+BEGIN/COMMIT wrappers so the caller can commit/roll back the complete bundle.
+They are under `setup/catalog/`, outside the payment migration auto-loader.
+Existing catalog objects cause an error; inspect them instead of rerunning blindly.
+
+The tables store games, listings and image references. Game codes are unique;
+product codes are unique within a game, matching current UI deep links. Foreign
+keys use RESTRICT to avoid accidental deletion; no deletion workflow is defined.
+New games/products default to inactive and products default to demo data. Each
+product may have at most one primary image. Updates maintain `updated_at` through
+catalog-only triggers. No catalog data is seeded by this setup.
+
+`bpg_backend` receives SELECT only, with RLS enabled. Browser roles receive no
+direct access. The backend can read inactive rows for future server-side handling;
+this is not per-wallet authorization or a public listing endpoint. Merchant CRUD,
+publication/deletion flows, per-game attribute schemas and image storage remain
+TBD. No credential, inventory or payment/sold automation is introduced.
+
+Prices use the existing NUMERIC(78,2)/MyUSD range, and are presentation prices,
+not invoice/quote evidence. PostgreSQL rounds input when casting to NUMERIC scale 2;
+future write validation must reject overprecision before that cast. Existing
+invoice snapshots remain independent. This setup does not connect the catalog UI/API.
+
+## Catalog on Supabase - deployed 11/12/2026
+
+The three catalog tables above are now deployed in the configured Supabase
+application database, schema `public`. The reviewed SQL files were applied in
+order and the existing local demo dataset copied in the **same owner transaction**:
+2 games (`tft`, `gta6`), 18 products (12 TFT, 6 GTA6), and 18 primary image rows.
+The copy preserves local IDs, timestamps, descriptions and exact Decimal prices.
+No existing table or catalog object was overwritten.
+
+Products `TFT-DEMO-001` through `TFT-DEMO-012` and `GTA6-DEMO-001` through
+`GTA6-DEMO-006` remain active demo data with `merchant_address=NULL`,
+`attributes={}` and illustrative two-decimal prices. Images use the existing
+`frontend/public/catalog/tft-royal-pengu.png` and `gta-cover.png` files via
+`/catalog/...` URLs, relative to the frontend origin. Deploy these public assets
+with the frontend. They are illustrations, not proof of account contents;
+`source_url=NULL`, and their source/usage rights have not been verified.
+
+Postcommit verification used both the owner and a fresh `bpg_backend` connection
+over TLS with `verify-full`: all 38 rows matched the local snapshot, including
+IDs and timestamps; FK links, prices, flags, primary images, RLS and grants passed.
+`bpg_backend` has SELECT only on these three tables. `anon` and `authenticated`
+have no direct catalog access. Noncatalog table ownership, ACLs and RLS metadata
+were preserved; no invoice or payment data was copied.
+
+The temporary local seed script, its tests, its owner env file and old seed
+commands were removed. No recurring sync or seed process was configured.
+A data-only source snapshot and sanitized deployment result are retained outside
+Git under `docs/local/catalog-supabase-20261211/`. Do not rerun the schema scripts
+against existing tables or add these private deployment artifacts to Git.
+
+## Catalog API and frontend - integrated 11/12/2026
+
+The storefront now reads Supabase through public read-only backend routes. Set
+`CATALOG_DATABASE_URL` privately to the restricted Supabase `bpg_backend` DSN,
+with TLS `sslmode=verify-full` and the configured CA. This variable is explicit:
+the application never falls back to `PAYMENT_DATABASE_URL`, migration-owner
+credentials or mock catalog data. Remote connections without verified TLS and
+owner roles are rejected. Each catalog request uses a read-only, repeatable-read
+transaction with connection/query timeouts.
+
+Configure `CATALOG_DATABASE_URL` in the profile used to launch the API, then restart
+that API process. The running demo uses `backend/.env.hardhat`: its catalog reads
+Supabase, while `PAYMENT_DATABASE_URL` still points at local PostgreSQL port 55434.
+Chain, wallet, invoice, SIWE and document configuration remain independent.
+The default private `backend/.env` also has the explicit catalog setting.
+Never print these values or add them to Git/frontend environment variables.
+
+| Backend route | Response |
+| --- | --- |
+| `GET /catalog/games` | `{items: [...]}`; active games, ordered by sort order/code |
+| `GET /catalog/products?game=tft&limit=24&offset=0` | `{items, total, limit, offset}`; omit game for all active products |
+| `GET /catalog/games/tft/products/TFT-DEMO-001` | One product with primary image and ordered image references |
+
+Products are visible only when both the product and parent game are active.
+Limit defaults to 24 (range 1-100); offset is nonnegative. List ordering is stable
+and includes the unique product ID. The game+product code pair identifies details.
+Prices are exact strings such as `"29.00"`, not JSON floats. Responses include only
+public presentation fields: code/name/description, game code/name, product ID,
+price, attributes, demo flag and image URL/alt/caption. No seller credentials,
+payment state or internal row timestamps are returned.
+
+Empty active lists return 200; unknown/inactive games or details return 404;
+invalid list parameters return 422. Missing/unavailable catalog configuration
+returns a sanitized 503. Browsing needs no wallet, SIWE signature or direct
+browser DB grants. No write endpoints are provided.
+
+The frontend calls `/api/catalog/...` through the existing same-origin proxy and
+has loading, retry, empty and not-found states, list pagination and direct detail
+refresh. It no longer imports static `products.js`. Catalog prices never become
+an invoice/quote or automatically start checkout transactions.
+
+Run relevant backend checks from `backend/`:
+
+```powershell
+python -m pytest tests/test_catalog_api.py tests/test_catalog_store.py -q
+```
+
+SQL integration tests require `BPG_CATALOG_TEST_DATABASE_URL` and
+`BPG_TEST_ROLE_SETUP=1` on an explicitly disposable server at `127.0.0.1:55435`.
+They create/drop their own test databases. Never point test settings at Supabase
+or the demo payment DB. Live validation reads only; it performs no reseeding.
+
 ## BPG-35 — Sign-In with Ethereum
 
 Apply [the auth-only schema](setup/epic04/001_siwe.sql) with the migration owner
@@ -67,7 +177,13 @@ Use the BPG-19 Kubo and encryption settings and run these services from
 .\.venv\Scripts\python.exe -m app.watch_receipts
 ```
 
-Run each command in its own process. The payment listener writes verified
+Run each command in its own process. If the RPC provider limits `eth_getLogs`
+to 10 blocks per request, start the payment listener with
+`python -m app.watch_payments --block-range 10`. The supported range is 1–100
+(default 100); it controls only batch size. Existing checkpoint/reorg/proof checks
+and the manifest deployment start block remain in effect.
+
+The payment listener writes verified
 evidence. The receipt worker discovers that evidence and the stored invoice
 snapshot in PostgreSQL, and then persists its handoff. `watch_receipts --once`
 processes one batch. Failed handoffs become eligible again after 30 seconds.

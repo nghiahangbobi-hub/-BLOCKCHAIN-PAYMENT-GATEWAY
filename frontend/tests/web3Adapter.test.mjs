@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Interface, ZeroAddress, getAddress } from 'ethers'
-import { validateDeployment } from '../src/web3/deployment.js'
-import { createInvoiceReader } from '../src/web3/invoiceAdapter.js'
-import { myusdToRaw, rawToMyusd, UINT256_MAX } from '../src/web3/money.js'
+import { validateDeployment } from '../src/integrations/web3/deployment.js'
+import { createInvoiceReader } from '../src/integrations/web3/invoiceAdapter.js'
+import { myusdToRaw, rawToMyusd, UINT256_MAX } from '../src/shared/lib/money.js'
 
 // Synthetic public addresses and ABI fixtures matching the checked-in Solidity,
 // not a deployment manifest or evidence that any contract is on Sepolia.

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { invoiceLink, matchesDeployment, referenceCache } from '../src/web3/liveContext.js'
+import { invoiceLink, matchesDeployment, referenceCache } from '../src/features/transactions/model/recoveryContext.js'
 
 const manifest = { chainId: 11155111, contracts: { PaymentGateway: { address: '0x' + 'aa'.repeat(20) } } }
 const first = '0x' + '11'.repeat(20), second = '0x' + '22'.repeat(20)

@@ -56,6 +56,8 @@ def _check_checkpoint(verifier, checkpoint, tip):
 
 def sync_checkpoint(verifier, store, checkpoint, tip, batch_size=100):
     """Advance only across verified, stable ranges, including those with no payments."""
+    if type(batch_size) is not int or not 1 <= batch_size <= 100:
+        raise ValueError('batch_size must be between 1 and 100')
     while checkpoint.next_block <= tip:
         last_block = min(checkpoint.next_block + batch_size - 1, tip)
         last_hash = _block_hash(verifier, last_block)
@@ -76,7 +78,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from-block', type=int, help='First block for a new checkpoint or an observe-only scan')
     parser.add_argument('--interval', type=float, default=5, help='Seconds between polls')
-    parser.add_argument('--batch-size', type=int, default=100, help='Blocks per RPC log query (1–100)')
+    parser.add_argument('--batch-size', '--block-range', type=int, default=100, help='Blocks per RPC log query (1–100)')
     parser.add_argument('--observe-only', action='store_true', help='Print proofs without using PostgreSQL')
     parser.add_argument('--once', action='store_true', help='Scan through the current tip and exit')
     args = parser.parse_args()

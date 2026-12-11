@@ -1,4 +1,5 @@
-from unittest.mock import MagicMock
+from dataclasses import replace
+from unittest.mock import MagicMock, call
 
 import pytest
 from hexbytes import HexBytes
@@ -48,4 +49,29 @@ def test_partial_scan_does_not_commit_even_if_one_payment_was_verified():
     verifier.scan.return_value = incomplete_scan()
     with pytest.raises(PaymentRangeUnavailable):
         sync_checkpoint(verifier, store, CHECKPOINT, TIP)
+    store.commit_range.assert_not_called()
+
+
+@pytest.mark.parametrize('block_range', [1, 10, 100])
+def test_provider_range_commits_every_block_and_trims_the_last_batch(block_range):
+    verifier, store = MagicMock(), MagicMock()
+    verifier.web3.eth.get_block.return_value = block(CHECKPOINT.last_block_hash)
+    verifier.scan.return_value = []
+    store.commit_range.return_value = []
+    tip = 42
+    ranges = [(start, min(start + block_range - 1, tip))
+              for start in range(CHECKPOINT.next_block, tip + 1, block_range)]
+    store.checkpoint.side_effect = [replace(CHECKPOINT, next_block=end + 1) for _, end in ranges]
+    sync_checkpoint(verifier, store, CHECKPOINT, tip, batch_size=block_range)
+    assert verifier.scan.call_args_list == [call(start, end, require_complete=True) for start, end in ranges]
+    assert store.commit_range.call_count == len(ranges)
+    assert store.commit_range.call_args.args[1] == tip
+
+
+@pytest.mark.parametrize('block_range', [0, -1, 101, True, '10'])
+def test_invalid_provider_range_never_queries_or_advances_checkpoint(block_range):
+    verifier, store = MagicMock(), MagicMock()
+    with pytest.raises(ValueError):
+        sync_checkpoint(verifier, store, CHECKPOINT, TIP, batch_size=block_range)
+    verifier.scan.assert_not_called()
     store.commit_range.assert_not_called()
