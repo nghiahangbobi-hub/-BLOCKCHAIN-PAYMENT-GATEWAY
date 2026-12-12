@@ -9,7 +9,7 @@ from .operations_models import Principal
 
 
 class PurchaseRequestBody(StrictBody):
-    product_id: UUID
+    product_id: UUID = Field(strict=False)  # UUID arrives as a JSON string in HTTP.
     idempotency_key: str = Field(min_length=8, max_length=128)
 
 

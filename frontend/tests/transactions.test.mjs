@@ -73,7 +73,7 @@ test('auth failure, commit failure and altered snapshot never open signer', asyn
 
 test('changed quote and sufficient allowance never reserve or sign an unnecessary payment', async () => {
   const f = fixture(), flow = createTransactions({ manifest, ...f })
-  await assert.rejects(flow.send({ operation: 'pay', wallet, invoiceId: '1', confirmedPaidRaw: '2800' }))
+  await assert.rejects(flow.send({ operation: 'pay', wallet, invoiceId: '1', confirmedPaidRaw: '2800' }), { code: 'quote_changed' })
   assert.equal((await flow.send({ operation: 'approve', wallet, invoiceId: '1', confirmedPaidRaw: '2900' })).status, 'allowance_sufficient')
   assert.equal(f.calls.some(c => c.path === 'attempts' || c.path === 'SIGN'), false)
 })

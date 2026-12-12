@@ -7,6 +7,17 @@ const gateway = '0x' + 'aa'.repeat(20)
 const deployment = { chainId: 11155111, contracts: { PaymentGateway: { address: gateway } } }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
+test('reconnecting clears prior asset and Merchant snapshots before another read', async () => {
+  const { store, client } = fixture()
+  client.assets = async () => ({ myusd: '2900', allowance: '0', ethWei: '1', nftCount: '1' })
+  await store.actions.connect()
+  await store.actions.readAssets()
+  assert.equal(store.getSnapshot().assets.myusd, '2900')
+  await store.actions.connect()
+  assert.equal(store.getSnapshot().assets, null)
+  assert.equal(store.getSnapshot().merchantLoaded, false)
+})
+
 test('public invoice without a wallet never authenticates or opens a signer', async () => {
   const invoice = { invoiceId: '2', status: 'Unpaid' }
   const store = createPaymentStore({ ethereum: null, deployment,
@@ -215,4 +226,67 @@ test('an already expired server session cannot enable private operations', async
   client.session = async () => ({ wallet, chain_id: 11155111, expires_at: '2000-01-01T00:00:00Z' })
   await store.actions.connect()
   assert.equal(store.getSnapshot().authenticated, false)
+})
+
+test('price change survives automatic read and never resubmits the transaction', async () => {
+  const { store, client, calls } = fixture()
+  await store.actions.connect()
+  await store.actions.readInvoice('8')
+  let submissions = 0
+  client.transactions = () => ({ send: async () => {
+    submissions++
+    throw Object.assign(Error('private'), { code: 'quote_changed' })
+  } })
+  await store.actions.transact('pay', undefined, '2900')
+  await flush()
+  assert.equal(submissions, 1)
+  assert.equal(calls.filter(([key]) => key === 'checkout').length, 2)
+  assert.equal(store.getSnapshot().issue.code, 'quote_changed')
+  assert.equal(store.getSnapshot().issue.invoiceId, '8')
+  await store.actions.readInvoice('9')
+  assert.equal(store.getSnapshot().issue, null)
+})
+
+test('a late failure cannot replace a newer invoice with an error screen', async () => {
+  let rejectRead
+  const { store } = fixture({ checkout: id => id === '8'
+    ? new Promise((_, reject) => { rejectRead = reject }) : observation(id) })
+  const first = store.actions.readInvoice('8')
+  await store.actions.readInvoice('9')
+  rejectRead(Object.assign(Error(), { code: 'invoice_not_found' }))
+  await first
+  await flush()
+  assert.equal(store.getSnapshot().view.invoice.invoiceId, '9')
+  assert.equal(store.getSnapshot().issue, null)
+})
+
+test('only an explicit consistent invoice refresh dismisses the failure on that invoice', async () => {
+  const { store, calls } = fixture({ result: { operation: 'pay', status: 'Failed', invoice_id: '7', attempt_id: 'attempt-1' } })
+  await store.actions.connect()
+  await store.actions.readInvoice('7')
+  await store.actions.transact('pay')
+  assert.equal(store.getSnapshot().attempt.status, 'Failed')
+  await store.actions.readInvoice('2')
+  assert.equal(store.getSnapshot().attempt.status, 'Failed')
+  await store.actions.readInvoice('7')
+  assert.equal(store.getSnapshot().attempt, null)
+  assert.equal(calls.filter(([name]) => name === 'send').length, 1)
+})
+
+test('navigation drops stale wallet errors, including a late rejection, without dropping recovery', async () => {
+  const { store, client } = fixture()
+  const navigate = page => store.actions.selectRoute({ role: 'customer', page, hash: '#/customer/' + page })
+  navigate('home')
+  client.wallet = async () => { throw Object.assign(Error(), { code: 'missing_wallet' }) }
+  await store.actions.connect()
+  assert.equal(store.getSnapshot().issue.code, 'missing_wallet')
+  navigate('catalog')
+  assert.equal(store.getSnapshot().message, null)
+  const pending = store.actions.connect()
+  navigate('home')
+  await pending
+  assert.equal(store.getSnapshot().issue, null)
+  store.actions.chooseAttempt({ operation: 'pay', attempt_id: 'pending', wallet_address: wallet, chain_id: deployment.chainId, gateway_address: gateway })
+  navigate('orders')
+  assert.equal(store.getSnapshot().reference.attemptId, 'pending')
 })

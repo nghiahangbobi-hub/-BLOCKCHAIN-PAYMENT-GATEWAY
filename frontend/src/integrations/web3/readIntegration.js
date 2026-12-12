@@ -17,6 +17,7 @@ export function createReadIntegration({ manifest, provider, apiBaseUrl, fetchImp
     if (options.signal?.aborted) throw new PaymentApiError('request_aborted')
     if (network.chainId !== BigInt(deployment.chainId)) throw new Web3ReadError('network_mismatch')
     const agrees = chain.merchant === apiObservation.merchant && chain.originalRaw === apiObservation.originalRaw
+      && (apiObservation.paidRaw == null || (chain.paidRaw === apiObservation.paidRaw && chain.discountRaw === apiObservation.discountRaw))
       && chain.status === apiObservation.status && (apiObservation.orderId === null || chain.orderId === apiObservation.orderId)
     return Object.freeze({ state: agrees ? 'consistent' : 'synchronizing',
       invoice: agrees ? chain : null, chainObservation: chain, apiObservation })

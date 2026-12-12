@@ -50,8 +50,15 @@ khi khôi phục đúng Draft ID; lần ký mới luôn cần hành động ch�
 - Customer: `/#/customer/home`, `/#/customer/catalog?game=tft`,
   `/#/customer/product?game=tft&product=TFT-DEMO-001`, `/#/customer/checkout?invoice=ID`,
   `/#/customer/history`, `/#/customer/nft`, `/#/customer/account`.
+- Marketplace Customer: `/#/customer/orders`, `/#/customer/orders/detail?id=UUID`,
+  `/#/customer/purchase-requests`, `/#/customer/purchase-requests/detail?id=UUID`.
 - Merchant: `/#/merchant/invoices`, `/#/merchant/create`,
   `/#/merchant/detail?invoice=ID`, `/#/merchant/profile`, `/#/merchant/account`.
+- Marketplace Merchant: `/#/merchant/purchase-requests`,
+  `/#/merchant/purchase-requests/detail?id=UUID`, `/#/merchant/orders/detail?id=UUID`,
+  `/#/merchant/create?order=UUID` (bản nháp cố định từ đơn hàng).
+- Merchant có thêm `/#/merchant/dashboard` và `/#/merchant/orders` để xem tổng quan,
+  trạng thái Marketplace và các trường hợp cần đối soát.
 - Menu ba gạch chỉ chứa chức năng của khu vực đang mở. Merchant có sidebar trên desktop.
   Trang tài khoản có liên kết chuyển khu vực; mở khu vực không cấp quyền Merchant.
 - Liên kết cũ `/customer/live` và `/merchant/live` được chuyển sang route mới.
@@ -64,7 +71,7 @@ khi khôi phục đúng Draft ID; lần ký mới luôn cần hành động ch�
 ```text
 src/
   app/             # routes, layouts, WalletSessionProvider, payment store
-  features/        # account, catalog, invoices, checkout, transactions, loyalty, documents
+  features/        # account, catalog, marketplace, invoices, checkout, transactions, loyalty, documents
   integrations/    # api clients và web3 adapters/transactions
   shared/          # UI primitives và xử lý tiền chính xác
   styles/          # style dùng chung và responsive
@@ -74,6 +81,54 @@ src/
 `app` ghép các feature; feature dùng chung state qua provider và gọi boundary
 `integrations`. UI không tự triển khai HTTP/RPC hoặc nhân bản trạng thái thanh toán.
 Tests và scripts đã dùng các đường dẫn mới; không giữ lớp export tương thích ở thư mục cũ.
+
+## Marketplace: đặt mua đến invoice đã xác minh
+
+Customer mở chi tiết acc → xác nhận đặt mua → yêu cầu Pending. Merchant vào **Yêu cầu mua**
+để từ chối hoặc duyệt giữ chỗ và tạo bản nháp. Merchant xem bản nháp cố định rồi chủ động
+**Ký và tạo hóa đơn**. Customer tải lại đơn hàng và mở Checkout từ invoice đã xác minh.
+Đặt mua/duyệt không chuyển MyUSD; Customer chỉ hủy yêu cầu Pending.
+
+Lớp `marketplaceApi.js` dùng SIWE cookie và đọc lỗi E1, kể cả dạng FastAPI `detail.error`.
+Không gửi giá, Merchant hoặc trạng thái thanh toán làm dữ liệu tin cậy. Số tiền API là
+Decimal String; link thanh toán phải khớp chain/Gateway trong manifest. Draft ID,
+Marketplace Order UUID và string orderId trên contract là các tham chiếu riêng.
+
+Backend cần schema `006_marketplace.sql` của Phase 03 và quyền runtime hiện có.
+Catalog chỉ đọc; sản phẩm phải active và có `merchant_address` hợp lệ. Không tự gán ví
+Merchant, tạo dữ liệu mẫu, triển khai CRUD catalog hoặc thay đổi contract/ABI.
+
+Browser regression opt-in: `node scripts/check-marketplace-ui.mjs`. Chỉ dùng stack
+Hardhat/API/PostgreSQL **dùng riêng cho test**, chain 31337, các tài khoản RPC đã mở khóa
+và fixture `tft/TFT-PHASE1` giá 29.00 MyUSD, Merchant là RPC account thứ tư. Script tạo
+yêu cầu, duyệt và gửi một giao dịch create thật; không chạy trên DB/demo đang sử dụng.
+Cấu hình `MARKETPLACE_TEST_ISOLATED=1`, `MARKETPLACE_UI_URL` (loopback, có `/` cuối),
+`MARKETPLACE_RPC_URL` và `PLAYWRIGHT_MODULE` (file URL đến Playwright đã cài).
+Ảnh/kết quả nằm trong `docs/local/phase1-verification/` ngoài Git. Chưa thay thế nghiệm thu
+extension MetaMask/Sepolia hoặc luồng approve/pay/withdraw của phase kế tiếp.
+
+## Marketplace: thanh toán, đối soát và chứng từ
+
+Checkout từ Order giữ `order=UUID` cùng chain/Gateway/invoice trong URL. Ứng dụng đối
+chiếu Order với chain, đọc quote/allowance/balance và yêu cầu xác nhận approve/pay riêng.
+Quote thay đổi buộc đọc và xác nhận lại. Paid trên chain được tách khỏi Order PAID và
+Receipt: Order chỉ đổi theo proof đã lưu; ví trả khác giữ PAYMENT_REVIEW/reservation.
+Không tải tài liệu riêng tư cho Customer trước khi backend đã đối soát đúng payer.
+
+Receipt có nút đọc lại/thử tạo lại qua API EPIC-04 hiện có; các nút này không gửi token.
+Lỗi Receipt không chặn owner withdraw invoice Paid. Lịch sử lấy số tiền đã trả; ví và
+NFT/VIP đọc từ chain. Dashboard tổng hợp danh sách invoice qua app đầy đủ, kiểm lại chain,
+chỉ cộng thực thu còn Paid vào khoản có thể rút. Không dùng giá catalog hoặc quote mới
+để tính lại lịch sử. Hạn mức/thu hồi allowance riêng và CRUD catalog chưa được thêm.
+
+`node scripts/check-marketplace-payment-ui.mjs` là browser test opt-in cho stack dùng
+riêng: các biến opt-in ở trên, thêm `MARKETPLACE_TEST_MANIFEST` trỏ tới manifest local.
+Catalog test cần `tft/TFT-PHASE1` (29.00), `TFT-NFT` (120.00), `TFT-REVIEW` và
+`TFT-CHECKOUT` (29.00), thuộc RPC account thứ tư. Cần listener thật và EPIC-04 với IPFS
+cục bộ/key test riêng. Script gửi giao dịch thật trên Hardhat, cố ý làm mất response và
+lỗi request Receipt, kiểm PDF/AES-GCM/IPFS và payer mismatch. Không chạy trên DB/chain
+demo đang dùng. Kết quả lưu trong `docs/local/phase2-verification/`, ngoài Git; không
+thay nghiệm thu extension MetaMask/Sepolia.
 
 ## Nguồn trạng thái và bảo mật
 

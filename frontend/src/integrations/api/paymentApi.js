@@ -1,6 +1,16 @@
 import { ZeroAddress, getAddress } from 'ethers'
 import { validateDeployment } from '../web3/deployment.js'
-import { myusdToRaw, UINT256_MAX } from '../../shared/lib/money.js'
+import { myusdToRaw, rawToMyusd, UINT256_MAX } from '../../shared/lib/money.js'
+
+function paymentHistory(payload) {
+  const keys = ['paid_base_units', 'discount_base_units', 'paid_amount', 'discount_amount']
+  if (!keys.some(key => Object.hasOwn(payload, key))) return {}
+  const { paid_base_units: paidRaw, discount_base_units: discountRaw, paid_amount: paidAmount, discount_amount: discountAmount } = payload
+  if (payload.status === 'unpaid' || ![paidRaw, discountRaw].every(raw => typeof raw === 'string' && /^(0|[1-9]\d{0,77})$/.test(raw))
+    || paidRaw === '0' || BigInt(paidRaw) + BigInt(discountRaw) !== BigInt(payload.amount_base_units)
+    || rawToMyusd(BigInt(paidRaw)) !== paidAmount || rawToMyusd(BigInt(discountRaw)) !== discountAmount) throw Error()
+  return { paidRaw, discountRaw, paidAmount, discountAmount }
+}
 
 // Internal client errors. Do not expose server bodies or fetch/provider exceptions.
 export class PaymentApiError extends Error {
@@ -94,7 +104,7 @@ export function createPaymentApi({ manifest, baseUrl, fetchImpl = globalThis.fet
       return Object.freeze({ source: 'invoice_api_observation', chainId: payload.chain_id,
         gatewayAddress: getAddress(payload.gateway_address), invoiceId: id, merchant,
         orderId: payload.order_id ?? null, originalRaw: payload.amount_base_units, originalAmount: payload.amount,
-        decimals: payload.decimals, status: { unpaid: 'Unpaid', paid: 'Paid', withdrawn: 'Withdrawn' }[payload.status] })
+        ...paymentHistory(payload), decimals: payload.decimals, status: { unpaid: 'Unpaid', paid: 'Paid', withdrawn: 'Withdrawn' }[payload.status] })
     } catch { throw new PaymentApiError('invalid_response') }
   }
 

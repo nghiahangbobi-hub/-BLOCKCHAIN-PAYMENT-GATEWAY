@@ -255,6 +255,10 @@ class OperationalStore:
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())''',
                     (identity.chain_id, identity.gateway, identity.invoice_id, row['draft_id'], observation.merchant,
                      observation.order_id, amount, observation.status, observation.block_number, resolution.tx_hash))
+                # Only verified create evidence publishes a Marketplace invoice. A manual
+                # draft has no matching order and remains independent.
+                from .marketplace_store import sync_verified_invoices
+                sync_verified_invoices(conn, draft_id=row['draft_id'])
             # Attempt success is not an InvoicePaid proof. No verified-payment/Receipt writes here.
             return conn.execute('''UPDATE bpg_transaction_attempts SET status=%s,invoice_id=COALESCE(invoice_id,%s),
                 error_category=%s,updated_at=now() WHERE attempt_id=%s RETURNING *''',

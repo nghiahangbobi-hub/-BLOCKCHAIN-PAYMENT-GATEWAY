@@ -286,3 +286,25 @@ dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .receipt-preview { width: min(960px, 94vw); }
 .receipt-preview iframe { width: 100%; height: min(70vh, 720px); border: 0; background: white; }
 .receipt-preview-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+
+/* Customer feedback: catalog, auth, payment and document states. */
+.status-panel, .status-panel-copy { display: grid; justify-items: start; gap: 24px; min-width: 0; overflow-wrap: anywhere; }
+.status-panel .customer-tag { color: #fca5a5; }
+.status-panel--pending .customer-tag, .status-panel--warning .customer-tag { color: var(--waiting); }
+.status-panel--empty .customer-tag { color: var(--muted); }
+.status-panel--success .customer-tag { color: var(--success); }
+.status-panel-copy h2 { font-size: 24px; line-height: 1.3; }
+.status-panel--inline { padding: 20px; border-radius: var(--radius); background: var(--background); gap: 16px; }
+.status-panel--inline .status-panel-copy { gap: 10px; }
+.status-panel--inline .customer-tag { padding: 0; border: none; }
+.status-panel--inline h2 { font-size: 20px; }
+.status-panel .actions { flex-wrap: wrap; }
+.status-panel a.button { text-decoration: none; }
+.payment-state-actions .amount { overflow-wrap: anywhere; }
+.workspace-content:has(.marketplace-auth-step) > .wallet-feedback { display: none; }
+@media (max-width: 600px) {
+  .status-panel, .status-panel-copy { gap: 16px; }
+  .status-panel--inline { padding: 16px; }
+  .status-panel .actions, .status-panel .button { width: 100%; }
+  .payment-state-columns { grid-template-columns: minmax(0, 1fr); }
+}

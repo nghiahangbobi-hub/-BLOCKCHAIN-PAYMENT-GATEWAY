@@ -81,7 +81,7 @@ export function createTransactions({ manifest, provider, api = operationsClient(
         const quote = await readGateway.quoteInvoice(BigInt(invoiceId), owner)
         raw = quote[2]
         if (typeof raw !== 'bigint' || raw <= 0n || raw > UINT256_MAX
-          || typeof confirmedPaidRaw !== 'string' || raw.toString() !== confirmedPaidRaw) throw Error('Quote đã đổi. Đọc lại và xác nhận giá mới.')
+          || typeof confirmedPaidRaw !== 'string' || raw.toString() !== confirmedPaidRaw) throw Object.assign(Error('Quote đã đổi. Đọc lại và xác nhận giá mới.'), { code: 'quote_changed' })
         const [allowance, balance] = await Promise.all([readToken.allowance(owner, gatewayAddress), readToken.balanceOf(owner)])
         if (balance < raw) throw Object.assign(Error('Không đủ số dư MyUSD.'), { code: 'insufficient_myusd' })
         if (operation === 'approve' && allowance >= raw) return { status: 'allowance_sufficient' }

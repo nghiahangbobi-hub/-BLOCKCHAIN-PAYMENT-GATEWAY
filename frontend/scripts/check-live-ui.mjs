@@ -15,8 +15,9 @@ const block={number:'0x64',hash:blockHash,parentHash:'0x'+'33'.repeat(32),timest
   difficulty:'0x0',gasLimit:'0x1000000',gasUsed:'0x0',miner:ZeroAddress,extraData:'0x',transactions:[],baseFeePerGas:'0x1'}
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const page=await browser.newPage()
+page.setDefaultTimeout(8000)
 const errors=[]
-const captures=new URL('../visual-checks/role-refactor/',import.meta.url)
+const captures=new URL('../../docs/local/phase45-ui-verification-20261212/role-refactor/',import.meta.url)
 mkdirSync(captures,{recursive:true})
 let invoiceMerchant=other, signedMessages=0, logouts=0, pdfDownloads=0, documentReads=0
 page.on('pageerror',e=>errors.push(e.message))
@@ -115,7 +116,7 @@ try {
     await page.getByRole('button',{name:'Mở menu người bán',exact:true}).click()
     const menu=page.getByRole('dialog',{name:'Menu người bán',exact:true})
     await menu.getByRole('link',{name:'Tài khoản ví',exact:true}).click()
-    await page.getByRole('heading',{name:'Tài khoản ví người bán',exact:true}).waitFor()
+    await page.getByRole('heading',{name:'Tài khoản ví',exact:true}).waitFor()
     assert.equal(await page.getByRole('dialog').count(),0)
     await page.goBack();await idle()
     await page.getByRole('heading',{name:'Tạo yêu cầu thanh toán',exact:true}).waitFor()
@@ -126,7 +127,7 @@ try {
     assert.match(page.url(),/#\/customer\/home$/)
     await page.getByRole('button',{name:'Mở menu khách hàng',exact:true}).click()
     const customerMenu=page.getByRole('dialog',{name:'Menu khách hàng',exact:true})
-    assert.equal(await customerMenu.getByRole('link').count(),4)
+    assert.equal(await customerMenu.getByRole('link').count(),5)
     await page.keyboard.press('Escape')
     assert.equal(await page.getByRole('dialog').count(),0)
     assert.equal(await page.getByRole('button',{name:'Mở menu khách hàng',exact:true}).evaluate(el=>el===document.activeElement),true)
@@ -140,6 +141,7 @@ try {
     await go('#/customer/home')
     await page.getByRole('link',{name:'Xem tài khoản TFT',exact:true}).click();await idle()
     await page.getByRole('heading',{name:'Tài khoản TFT',exact:true}).waitFor()
+    await page.locator('.catalog-product').first().waitFor()
     assert.equal(await page.locator('.catalog-product').count(),1)
     await page.getByRole('link',{name:'Xem chi tiết',exact:true}).click();await idle()
     assert.match(page.url(),/product=TFT-01/)
@@ -149,16 +151,19 @@ try {
     assert.equal(await page.getByText('Đảo trên mây',{exact:true}).count(),1)
     await overflow()
     await page.screenshot({path:fileURLToPath(new URL(`product-${width}.png`,captures)),fullPage:true})
-    await page.getByRole('link',{name:'Tôi đã có hóa đơn',exact:true}).click();await idle()
-    assert.equal(await page.getByLabel('Invoice ID từ Merchant',{exact:true}).inputValue(),'')
-    assert.equal(await page.getByRole('button',{name:/Thanh toán .* MyUSD/}).isDisabled(),true)
+    await page.getByRole('button',{name:'Đặt mua tài khoản',exact:true}).waitFor()
+    await go('#/customer/checkout')
+    assert.equal(await page.getByLabel('Mã hóa đơn từ người bán',{exact:true}).inputValue(),'')
+    assert.equal(await page.getByRole('button',{name:/Thanh toán .* MyUSD/}).count(),0)
     await page.goBack();await idle()
     await page.getByRole('link',{name:'← Danh sách tài khoản TFT',exact:true}).click();await idle()
     await page.getByRole('link',{name:'GTA 6',exact:true}).click();await idle()
     await page.getByRole('heading',{name:'Chưa có tài khoản GTA 6',exact:true}).waitFor()
     assert.equal(await page.locator('.catalog-product').count(),0)
     assert.equal(await page.getByText('29.00 MyUSD',{exact:true}).count(),0)
-    await page.reload();await idle();await overflow()
+    await page.reload();await idle()
+    await page.getByRole('heading',{name:'Chưa có tài khoản GTA 6',exact:true}).waitFor()
+    await overflow()
     await page.screenshot({path:fileURLToPath(new URL(`gta-empty-${width}.png`,captures)),fullPage:true})
     await go('#/customer/product?game=gta6&product=TFT-01')
     await page.getByRole('heading',{name:'Không tìm thấy tài khoản game',exact:true}).waitFor()
@@ -202,9 +207,9 @@ try {
   assert.equal(requests,beforeRequests)
   assert.equal(sends,0)
   // Editing the ID invalidates the quote and confirmation immediately.
-  await page.getByLabel('Invoice ID từ Merchant',{exact:true}).fill('2')
-  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).isDisabled(),true)
-  await page.getByRole('button',{name:'Đọc lại hóa đơn / quote',exact:true}).click();await idle()
+  await page.getByLabel('Mã hóa đơn từ người bán',{exact:true}).fill('2')
+  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).count(),0)
+  await page.getByRole('button',{name:'Kiểm tra hóa đơn',exact:true}).click();await idle()
   assert.match(page.url(),/invoice=2/)
   // Paid/Withdrawn are historical observations, independent of allowance/Receipt availability.
   for(const [api,rpc] of [['paid',1n],['withdrawn',2n]]){
@@ -227,7 +232,7 @@ try {
   await page.getByRole('button',{name:'Rút tiền',exact:true}).click()
   await page.getByRole('dialog',{name:'Xác nhận rút tiền',exact:true}).waitFor()
   assert.equal(sends,0)
-  await page.getByRole('button',{name:'Quay lại',exact:true}).click()
+  await page.getByRole('button',{name:'Hủy',exact:true}).click()
   invoiceMerchant=other
   apiState='unpaid';rpcState=0n
   await go('#/customer/checkout?invoice=1&chain=1')
@@ -236,6 +241,7 @@ try {
   nftCount=1n
   await go('#/customer/nft')
   await page.getByRole('button',{name:'Đọc lại NFT / hạng',exact:true}).click();await idle()
+  await page.locator('details.loyalty-tokens > summary').click()
   await page.getByRole('heading',{name:'NFT #1',exact:true}).waitFor()
   nftCount=0n
   unresolved=[{attempt_id:'00000000-0000-4000-8000-000000000001',draft_id:null,invoice_id:'1',chain_id:manifest.chainId,
@@ -248,9 +254,9 @@ try {
   await page.getByRole('button',{name:'Chọn lần thử',exact:true}).waitFor()
   assert.equal(sends,0)
   await page.evaluate(()=>window.changeLiveWallet())
-  await page.getByText('Ví/mạng đã thay đổi.',{exact:false}).waitFor()
+  await page.getByText('Ví hoặc mạng đã thay đổi',{exact:false}).waitFor()
   assert.equal(await page.getByRole('button',{name:'Chọn lần thử',exact:true}).count(),0)
-  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).isDisabled(),true)
+  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).count(),0)
   assert.equal(sends,0)
   assert.ok(documentReads>0);assert.equal(pdfDownloads,2)
   assert.deepEqual(errors,[])

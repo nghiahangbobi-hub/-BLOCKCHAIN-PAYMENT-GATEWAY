@@ -26,6 +26,9 @@ def test_exported_gateway_abi_matches_backend_configuration(monkeypatch):
     verifier = PaymentVerifier.from_config()
     assert reader.getter.abi['outputs'][0]['components'][reader.fields['amount']]['name'] == 'amount'
 
+    for name in ('discountAmount', 'paidAmount'):
+        assert reader.getter.abi['outputs'][0]['components'][reader.fields[name]]['name'] == name
+
     # Replay a Gateway log captured by the Hardhat local deployment, with Web3's
     # usual byte types. The expected amounts came from a separate getInvoice call.
     assert sample['chainId'] == 31337

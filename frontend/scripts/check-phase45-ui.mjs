@@ -1,0 +1,242 @@
+// UI/component fixtures only. Does not test SIWE, blockchain, backend or MetaMask.
+// All /api traffic is intercepted; no configured backend or wallet is contacted.
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
+import { createServer } from 'vite'
+import react from '@vitejs/plugin-react'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const output = fileURLToPath(new URL('../../docs/local/phase45-ui-verification-20261212/', import.meta.url))
+const manifestPath = resolve(root, '../contracts/ignition/deployments/payments-11155111-sepolia-v1.manifest.json')
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const checks = [], errors = [], writes = []
+const uuid = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`
+const merchant = '0x' + '11'.repeat(20), customer = '0x' + '22'.repeat(20)
+const order = { request_id: uuid(1), order_id: uuid(2), draft_id: uuid(3), product_id: uuid(4), customer_wallet: customer, merchant_wallet: merchant,
+  expected_payer: customer, actual_payer: customer, price_snapshot: '120.00', status: 'PAID', invoice_id: '7', chain_id: manifest.chainId,
+  gateway_address: manifest.contracts.PaymentGateway.address, verified_tx_hash: '0x' + 'ab'.repeat(32),
+  product_snapshot: { name: 'Cánh cụt hoàng gia', code: 'TFT-01', game_code: 'tft', game_name: 'GameVault' } }
+let server, browser
+try {
+  const harness = { name: 'phase45-review-only', configureServer(vite) {
+    vite.middlewares.use('/__phase45-review.html', async (_req, res, next) => {
+      try {
+        const html = await vite.transformIndexHtml('/__phase45-review.html', '<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phase 4–5 UI fixture</title></head><body><div id="root"></div><script type="module" src="/scripts/fixtures/phase45Ui.jsx"></script></body></html>')
+        res.setHeader('Content-Type', 'text/html'); res.end(html)
+      } catch (error) { next(error) }
+    })
+  } }
+  server = await createServer({ configFile: false, root, plugins: [react(), harness], resolve: { alias: { '#gamevault-manifest': manifestPath } },
+    server: { host: '127.0.0.1', port: 15178, strictPort: true, proxy: {} }, logLevel: 'error' })
+  await server.listen()
+  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1040 } })
+  page.setDefaultTimeout(7000)
+  let catalogRetry = false
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    const expected = message.location().url.startsWith('http://127.0.0.1:15178/api/') &&
+      /^Failed to load resource: the server responded with a status of (403|404|503) /.test(message.text())
+    if (!expected) errors.push(message.text())
+  })
+  page.on('response', response => { if (response.status() >= 400 && !new URL(response.url()).pathname.startsWith('/api/')) console.error('UI resource', response.status(), new URL(response.url()).pathname) })
+  await page.route('**/api/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname
+    if (!path.startsWith('/api/')) return route.continue()
+    if (request.method() !== 'GET') writes.push({ method: request.method(), path })
+    const scenario = new URL(page.url()).searchParams.get('scenario')
+    const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+    if (path === '/api/purchase-requests/' + uuid(1)) {
+      if (scenario === 'denied') return reply({ detail: 'private' }, 403)
+      if (scenario === 'missing') return reply({ detail: 'private' }, 404)
+      return reply({ ...order, order_id: null, status: scenario.toUpperCase(), created_at: '2026-12-10T00:00:00Z' })
+    }
+    if (path.startsWith('/api/documents/receipts/')) {
+      if (scenario === 'receipt-unavailable') return reply({}, 503)
+      if (scenario === 'receipt-denied') return reply({}, 403)
+    }
+    if (path === '/api/catalog/games') return reply({ items: [{ code: 'tft', name: 'TFT', description: null, cover_image_url: null }] })
+    if (path === '/api/catalog/products') {
+      if (!catalogRetry) { catalogRetry = true; return reply({}, 503) }
+      return reply({ items: [], total: 0, limit: 24, offset: 0 })
+    }
+    if (path === '/api/orders/' + uuid(2) && ['approve', 'pay', 'insufficient', 'quote_changed', 'pending', 'failed', 'unknown', 'rejected'].includes(scenario)) {
+      return reply({ ...order, status: 'AWAITING_PAYMENT', actual_payer: null, verified_tx_hash: null })
+    }
+    if (path === '/api/merchant/purchase-requests') {
+      if (scenario === 'mapping-error') return reply({ detail: { error: { code: 'dependency_unavailable' } } }, 503)
+      return reply({ items: [{ ...order, status: 'APPROVED' }] })
+    }
+    if (path === '/api/merchant/orders/' + uuid(2) || path === '/api/orders/' + uuid(2)) return reply(scenario === 'review' ? { ...order, status: 'PAYMENT_REVIEW', actual_payer: merchant } : order)
+    if (path === '/api/catalog/games/tft/products/TFT-01') return reply({ product_id: uuid(4), code: 'TFT-01', name: 'Cánh cụt hoàng gia', game_code: 'tft', game_name: 'GameVault', description: null,
+      is_demo: true, attributes: {}, price_myusd: '120.00', primary_image: { image_url: '/catalog/tft-royal-pengu.png', alt_text: 'Cánh cụt hoàng gia', caption: null } })
+    if (path.startsWith('/api/catalog/')) return reply({ detail: 'not_found' }, 404)
+    return reply({ detail: 'not_found' }, 404) // Documents remain explicitly unavailable in this fixture.
+  })
+  const base = 'http://127.0.0.1:15178/__phase45-review.html'
+  const identity = new URLSearchParams({ invoice: '7', chain: String(manifest.chainId), gateway: manifest.contracts.PaymentGateway.address })
+  const goto = async (path, scenario = 'standard') => { await page.goto(`${base}?scenario=${scenario}#${path}`); try { await page.locator('h1').waitFor({ timeout: 10000 }); await page.evaluate(() => { window.__reviewActions = [] }) } catch (error) { console.error((await page.content()).slice(0, 2000)); throw error } }
+  const pass = name => checks.push(name)
+  mkdirSync(output, { recursive: true })
+  for (const [scenario, label, value] of [['standard', 'Silver', 0], ['silver', 'Gold', 66], ['gold', 'Diamond', 80], ['diamond', 'Diamond', 100]]) {
+    await goto('/customer/nft', scenario)
+    await page.getByRole('progressbar', { name: scenario === 'diamond' ? 'Hạng Diamond' : `Tiến độ lên ${label}` }).waitFor()
+    assert.equal(await page.locator('progress').getAttribute('value'), String(value))
+    assert.equal(await page.locator('.vip-current').count(), 1)
+    pass(`C10 ${scenario}: correct current tier and approved progress`)
+  }
+  await goto('/customer/nft', 'inconsistent'); await page.getByText('Chưa đối chiếu được tiến độ', { exact: true }).waitFor(); assert.equal(await page.locator('progress').count(), 0); pass('C10 inconsistent count/BPS never invents progress')
+  for (const [scenario, text] of [['disconnected', 'Kết nối ví để xem NFT'], ['loading', 'Đang đọc NFT và hạng…'], ['nft-error', 'Chưa tải được NFT']]) {
+    await goto('/customer/nft', scenario); await page.getByRole('heading', { name: text, exact: true }).waitFor(); assert.equal(await page.locator('.vip-current').count(), 0); pass(`C10 ${scenario} has explicit state without a fabricated tier`)
+  }
+  for (const role of ['customer', 'merchant']) {
+    await goto(`/${role}/account`); await page.getByRole('heading', { name: 'Thông tin ví & phiên đăng nhập' }).waitFor()
+    assert.equal(await page.locator('.account-balances > .card').count(), 2)
+    assert.equal(await page.getByRole('button', { name: /Cập nhật Allowance|Thu hồi quyền/ }).count(), 0)
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['logout'])
+    pass(`${role} account: balances, owned context, logout action; no unapproved allowance write`)
+  }
+  await goto('/merchant/invoices'); await page.getByRole('button', { name: 'Unpaid', exact: true }).click()
+  await page.getByRole('heading', { name: 'Không có hóa đơn ở trạng thái này' }).waitFor()
+  await page.getByRole('button', { name: 'Paid', exact: true }).click(); await page.getByRole('link', { name: 'Xem chi tiết', exact: true }).click()
+  await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor()
+  await page.getByRole('link', { name: uuid(2), exact: true }).waitFor()
+  pass('M06 → M07 generic invoice link resolves persisted Marketplace Order and request')
+  await page.getByRole('button', { name: 'Rút tiền', exact: true }).click(); const modal = page.getByRole('dialog')
+  await modal.waitFor(); const box = await modal.boundingBox(); assert.ok(Math.abs(box.y - (1040 - box.height) / 2) < 3, 'Dialog must be vertically centered')
+  await page.screenshot({ path: resolve(output, 'withdraw-modal-1440.png'), fullPage: true }); await page.keyboard.press('Escape'); assert.equal(await modal.count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Rút tiền', exact: true }).evaluate(el => document.activeElement === el), true)
+  assert.deepEqual(await page.evaluate(() => window.__reviewActions), []); pass('M08 accessible confirmation: Escape restores focus, cancel never transacts')
+  await goto(`/merchant/detail?${identity}&order=${uuid(2)}`); await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor(); pass('M07 explicit Order entry has the same product context')
+  await goto(`/merchant/detail?${identity}`, 'manual'); await page.getByRole('heading', { name: 'Hóa đơn thủ công', exact: true }).waitFor(); assert.equal(await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).count(), 0); pass('M07 manual invoice with colliding request UUID retains its own draft')
+  await goto(`/merchant/detail?${identity}`, 'mapping-error'); await page.getByRole('button', { name: 'Tải lại trạng thái', exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Rút tiền', exact: true }).isEnabled(), true); pass('M07 mapping service failure is visible, independent of verified settlement')
+  for (const scenario of ['standard', 'reward-error', 'reward-pending', 'review']) {
+    await goto(`/customer/checkout?${identity}&order=${uuid(2)}`, scenario)
+    await page.getByRole('heading', { name: scenario === 'review' ? 'Cần kiểm tra thanh toán' : 'Thanh toán thành công', exact: true }).waitFor()
+    if (scenario !== 'review') await page.getByText(scenario === 'standard' ? 'Đã nhận 1 NFT · #7' : scenario === 'reward-pending' ? 'Đang đọc kết quả NFT thưởng…' : 'Chưa xác minh được NFT thưởng. Đọc lại trạng thái; không thanh toán lại.', { exact: true }).waitFor()
+    else assert.equal(await page.getByText('Đã nhận 1 NFT · #7', { exact: true }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+    pass(`C08 ${scenario}: payment outcome, per-invoice NFT evidence, no second payment action`)
+  }
+  for (const [scenario, text] of Object.entries({
+    missing_wallet: 'Chưa tìm thấy MetaMask', wallet_changed: 'Ví hoặc mạng đã thay đổi',
+    network_mismatch: 'Chuyển sang Sepolia', session_expired: 'Phiên đăng nhập đã hết hạn', ACTION_REJECTED: 'Bạn đã từ chối ký',
+  })) {
+    await goto('/customer/account', scenario)
+    await page.getByRole('heading', { name: text, exact: true }).waitFor()
+    assert.equal(await page.locator('.wallet-feedback').count(), 1)
+    assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
+    pass(`Wallet ${scenario} shows one message and does not request a signature`)
+  }
+  await goto('/customer/nft', 'metadata')
+  await page.getByRole('heading', { name: 'Chưa tải được thông tin của một số NFT' }).waitFor()
+  await page.getByText('1 NFT sở hữu', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Đọc lại NFT / hạng' }).click()
+  assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['readNfts'])
+  pass('Missing token details preserve confirmed balance and support read-only refresh')
+  await goto('/customer/catalog?game=tft', 'catalog-error')
+  await page.getByRole('heading', { name: 'Chưa tải được danh mục' }).waitFor()
+  await page.getByRole('button', { name: 'Thử tải lại' }).click()
+  await page.getByRole('heading', { name: 'Chưa có tài khoản TFT' }).waitFor()
+  pass('Catalog unavailable, read-only retry, empty listing')
+  const checkout = `/customer/checkout?${identity}&order=${uuid(2)}`
+  for (const [scenario, title] of Object.entries({
+    denied: 'Ví không có quyền truy cập', missing: 'Không tìm thấy đơn hàng',
+    rejected: 'Người bán đã từ chối yêu cầu', cancelled: 'Yêu cầu mua đã hủy',
+  })) {
+    await goto(`/customer/purchase-requests/detail?id=${uuid(1)}`, scenario)
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
+    assert.equal(await page.getByRole('link', { name: 'Tiến hành thanh toán' }).count(), 0)
+    assert.doesNotMatch(await page.locator('main').innerText(), /private/)
+    pass(`Request ${scenario} has no checkout action`)
+  }
+  for (const [scenario, title] of [['receipt-denied', 'Ví hiện tại không có quyền xem biên lai'],
+    ['receipt-unavailable', 'Dịch vụ biên lai chưa khả dụng'], ['standard', 'Biên lai chưa sẵn sàng']]) {
+    await goto(checkout, scenario)
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Thanh toán thành công', exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Thử tạo lại biên lai' }).count(), scenario === 'receipt-denied' ? 0 : 1)
+    assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+    pass(`Document ${scenario} retains payment and permissions`)
+  }
+  for (const [scenario, title] of Object.entries({
+    invoice_not_found: 'Không tìm thấy hóa đơn', rpc_timeout: 'Chưa đọc được blockchain',
+    pending: 'Đang chờ xác minh giao dịch', unknown: 'Chưa xác định được kết quả',
+    failed: 'Giao dịch không thành công', rejected: 'Ví đã từ chối ký, cần kiểm tra lại trạng thái',
+    quote_changed: 'Số tiền đã thay đổi', withdrawn: 'Thanh toán thành công',
+  })) {
+    await goto(checkout, scenario)
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Kiểm tra và thanh toán', exact: true }).or(page.getByRole('heading', { name: 'Thanh toán hóa đơn', exact: true })).waitFor()
+    await page.getByText('Đang tải yêu cầu và đơn hàng…').waitFor({ state: 'hidden' })
+    if (scenario !== 'quote_changed') assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0, scenario)
+    if (scenario === 'invoice_not_found') {
+      assert.equal(await page.locator('.checkout-pengu, .progress-compact').count(), 0)
+      assert.equal(await page.getByRole('alert').count(), 1)
+    }
+    if (scenario === 'withdrawn') await page.getByText('Người bán đã rút tiền').waitFor()
+    if (scenario === 'unknown') {
+      await page.getByRole('button', { name: 'Kiểm tra lại · không gửi giao dịch' }).click()
+      assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['recover'])
+    } else assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
+    pass(`Customer checkout ${scenario} preserves transaction boundaries`)
+  }
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 1040 })
+    for (const scenario of ['insufficient', 'approve', 'pay']) {
+      await goto(checkout, scenario)
+      if (scenario === 'insufficient') {
+        await page.getByRole('heading', { name: 'Số dư MyUSD chưa đủ' }).waitFor()
+        assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+        await page.getByText('10.00 MyUSD', { exact: true }).waitFor()
+      } else {
+        const approving = scenario === 'approve'
+        await page.getByRole('button', { name: approving ? 'Cho phép sử dụng MyUSD' : 'Thanh toán 120.00 MyUSD', exact: true }).waitFor()
+        const step = page.locator('.progress-compact [aria-current="step"]')
+        assert.match(await step.innerText(), approving ? /Cấp quyền/ : /Thanh toán/)
+        await page.waitForFunction(() => [...document.querySelectorAll('.checkout-pengu img')].every(img => img.naturalWidth > 0))
+        assert.equal(await step.locator('.checkout-pengu img').count(), 4)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${scenario} overflow at ${width}`)
+      await page.screenshot({ path: resolve(output, `${scenario}-${width}.png`), fullPage: true })
+      if (scenario === 'insufficient') {
+        await page.getByRole('button', { name: 'Kiểm tra lại số dư' }).click()
+        assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['readInvoice'])
+      }
+    }
+    pass(`Low balance, read-only retry and both active payment steps at ${width}px`)
+    for (const [name, path] of [['loyalty', '/customer/nft'], ['customer-account', '/customer/account'], ['merchant-account', '/merchant/account'], ['invoices', '/merchant/invoices'], ['invoice', `/merchant/detail?${identity}`], ['result', `/customer/checkout?${identity}&order=${uuid(2)}`]]) {
+      await goto(path, name === 'loyalty' ? 'gold' : 'standard')
+      if (name === 'invoice') await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor()
+      if (name === 'invoice') await page.locator('.marketplace-product > img').waitFor()
+      if (name === 'result') await page.getByRole('heading', { name: 'Thanh toán thành công', exact: true }).waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      assert.equal(await page.evaluate(() => document.fonts.check('16px Inter')), true, 'Local Inter font must load')
+      if (name === 'invoice') {
+        await page.waitForFunction(() => document.querySelector('.marketplace-product > img')?.naturalWidth > 0)
+        const image = await page.locator('.marketplace-product > img').boundingBox()
+        assert.equal(image.width, 144); assert.equal(image.height, 81)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `${name} ${width}px overflow`)
+      await page.screenshot({ path: resolve(output, `${name}-${width}.png`), fullPage: true })
+    }
+    pass(`Six affected pages fit ${width}px without horizontal overflow`)
+  }
+  await goto(`/merchant/detail?${identity}`); await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Rút tiền', exact: true }).click(); await modal.waitFor()
+  const small = await modal.boundingBox(); assert.ok(small.x >= 0 && small.x + small.width <= 320 && small.y >= 0 && small.y + small.height <= 1040)
+  await page.screenshot({ path: resolve(output, 'withdraw-modal-320.png'), fullPage: true }); await page.keyboard.press('Escape')
+  pass('M08 modal fits 320px; keyboard cancel remains usable')
+  assert.deepEqual(writes, [], 'Review must never write to an API')
+  assert.deepEqual(errors, [])
+  writeFileSync(resolve(output, 'result.json'), JSON.stringify({ scope: 'UI fixture only; API reads intercepted; not authentication/payment/MetaMask E2E.', checks, errors, writes }, null, 2))
+  console.log(JSON.stringify({ passed: checks.length, screenshots: 38, output, scope: 'UI fixtures; no live backend or wallet' }, null, 2))
+} catch (error) {
+  console.error(JSON.stringify({ completedChecks: checks, errors, failure: error.message }, null, 2))
+  throw error
+} finally { await browser?.close(); await server?.close() }

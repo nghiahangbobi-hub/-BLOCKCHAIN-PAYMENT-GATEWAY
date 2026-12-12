@@ -225,3 +225,30 @@ test('cancellation or network changes while API lags behind chain suppress a sta
     await assert.rejects(createReadIntegration(args).readInvoice('1', { signal: abort.signal }), code(cancel ? 'request_aborted' : 'network_mismatch'))
   }
 })
+
+test('public history preserves zero discounts and rejects invalid or partial payment data', async () => {
+  const { args, state } = fixture()
+  const api = createPaymentApi(args)
+  Object.assign(state.invoice, { status: 'withdrawn', paid_base_units: '2900', discount_base_units: '0',
+    paid_amount: '29.00', discount_amount: '0.00' })
+  const invoice = await api.readInvoice('1')
+  assert.equal(invoice.paidAmount, '29.00')
+  assert.equal(invoice.discountAmount, '0.00')
+  const valid = state.invoice
+  for (const bad of [{ paid_amount: '2.90' }, { paid_base_units: 2900 }, { discount_amount: undefined },
+    { discount_amount: '1.00', discount_base_units: '100' }, { status: 'unpaid' }]) {
+    state.invoice = { ...valid, ...bad }
+    await assert.rejects(api.readInvoice('1'), code('invalid_response'))
+  }
+})
+
+test('different historical discounts on the same paid invoice require synchronization', async () => {
+  const { args, state } = fixture()
+  state.invoiceState = 1n
+  Object.assign(state.invoice, { status: 'paid', paid_base_units: '2610', discount_base_units: '290',
+    paid_amount: '26.10', discount_amount: '2.90' })
+  const read = await createReadIntegration(args).readInvoice('1')
+  assert.equal(read.state, 'synchronizing')
+  assert.equal(read.invoice, null)
+  assert.equal(read.apiObservation.paidAmount, '26.10')
+})

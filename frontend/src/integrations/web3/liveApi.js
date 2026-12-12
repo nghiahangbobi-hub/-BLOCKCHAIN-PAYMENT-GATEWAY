@@ -4,6 +4,7 @@ import { createPaymentApi } from '../api/paymentApi.js'
 import { createReadIntegration } from './readIntegration.js'
 import { createTransactions, operationsClient } from './transactions.js'
 import { quoteView,walletData } from '../../features/transactions/model/transactionModel.js'
+import { readInvoiceReward } from '../../features/loyalty/model/loyalty.js'
 
 export { manifest }
 export const networkName = manifest.environment === 'local-simulation' ? 'Hardhat Local' : 'Sepolia'
@@ -90,11 +91,26 @@ export function createLiveApi(ethereum = window.ethereum) {
       const rows = await api(`attempts/unresolved?gateway_address=${encodeURIComponent(manifest.contracts.PaymentGateway.address)}`)
       return walletData([], rows, address, manifest).unresolved
     },
+    async invoiceReward(invoice) {
+      try {
+        if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return { status: 'unavailable' }
+        const result = await readInvoiceReward({ collection: contract('MyUSDLoyaltyNFT'),
+          gateway: manifest.contracts.PaymentGateway.address, invoice })
+        return (await provider.getNetwork()).chainId === BigInt(manifest.chainId) ? result : { status: 'unavailable' }
+      } catch { return { status: 'unavailable' } }
+    },
     async merchant(address) {
       await session(address)
       const query = `gateway_address=${encodeURIComponent(manifest.contracts.PaymentGateway.address)}`
       const [invoices,unresolved] = await Promise.all([api(`invoices?${query}`),api(`attempts/unresolved?${query}`)])
-      return walletData(invoices,unresolved,address,manifest)
+      const result = walletData(invoices,unresolved,address,manifest)
+      const observed = await Promise.all(result.invoices.map(async row => {
+        const current = await read.readInvoice(row.index.invoice_id)
+        if (current.state !== 'consistent' || current.invoice.status !== row.chain_observation.status
+          || current.invoice.merchant.toLowerCase() !== address.toLowerCase()) fail('synchronizing')
+        return { ...row, invoice: current.invoice }
+      }))
+      return { ...result, invoices: observed }
     },
     async nfts(address,current) {
       if(await wallet()!==getAddress(address))fail('session_mismatch')
@@ -110,6 +126,15 @@ export function createLiveApi(ethereum = window.ethereum) {
       }
       if(await wallet()!==getAddress(address))fail('session_mismatch')
       return {count:count.toString(),discountBps:Number(bps),tokens}
+    },
+    async assets(address) {
+      if (await wallet() !== getAddress(address)) fail('session_mismatch')
+      const [myusd, allowance, ethWei, count] = await Promise.all([
+        contract('MyUSD').balanceOf(address), contract('MyUSD').allowance(address, manifest.contracts.PaymentGateway.address),
+        provider.getBalance(address), contract('MyUSDLoyaltyNFT').balanceOf(address),
+      ])
+      if (await wallet() !== getAddress(address)) fail('session_mismatch')
+      return { myusd: myusd.toString(), allowance: allowance.toString(), ethWei: ethWei.toString(), nftCount: count.toString() }
     },
     transactions(onReference) { return createTransactions({ manifest,provider,api,onReference }) },
   }

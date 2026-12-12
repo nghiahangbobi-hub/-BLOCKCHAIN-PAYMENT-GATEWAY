@@ -1,12 +1,14 @@
+import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Field, KeyValue, Modal, Notice } from '../../../shared/ui/index.jsx'
 import { getDocument, getPublicMerchantProfile, invoiceDocumentPath, putDocument } from '../../../integrations/api/documentApi.js'
+import ReceiptStatus from './ReceiptStatus.jsx'
 
 function errorText(error, missing) {
-  if (error.status === 403) return 'Ví hiện tại không có quyền xem tài liệu này.'
+  if (error.status === 403) return 'Ví hiện tại không có quyền xem tài liệu này. Hãy đăng nhập lại bằng đúng ví.'
   if (error.status === 404) return missing
-  if (error.code === 'document_block_missing') return 'Đã lưu CID nhưng tệp hiện không có trên IPFS.'
-  if (error.status === 504) return 'IPFS phản hồi quá chậm. Hãy thử lại.'
+  if (error.code === 'document_block_missing') return 'Tệp đã được lưu nhưng hiện chưa thể tải về.'
+  if (error.status === 504) return 'Dịch vụ tài liệu phản hồi quá chậm. Hãy thử lại.'
   if (error.status === 503) return 'Dịch vụ tài liệu tạm thời không khả dụng. Hãy thử lại.'
   return 'Không tải được dữ liệu. Hãy kiểm tra kết nối rồi thử lại.'
 }
@@ -44,7 +46,7 @@ export function PublicMerchantProfile({ merchant }) {
   return storeName && <KeyValue label="Tên cửa hàng" value={storeName}/>
 }
 
-export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, autoUpload = false }) {
+export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, autoUpload = false, compact = false }) {
   const path = invoiceDocumentPath(invoice)
   const { result, reload } = useDocument(readPrivate, path)
   const [uploadRevision, setUploadRevision] = useState(autoUpload ? 1 : 0)
@@ -104,8 +106,9 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
   const uploading = canUpload && uploadRevision > 0 && !latestUpload
   const mayUpload = canUpload && !uploading && (latestUpload?.error || (!latestUpload?.data && result?.error?.status === 404))
   const savedInvoice = result?.data?.document
-  return <Card className="stack document-card">
-    <h2>Chứng từ hóa đơn #{invoice.invoice_id}</h2>
+  return <Card className={`stack document-card ${compact ? 'document-card--compact' : ''}`}>
+    <h2>{compact ? 'Chứng từ' : `Chứng từ hóa đơn #${invoice.invoice_id}`}</h2>
+    <ReceiptStatus compact={compact} invoice={invoice} readPrivate={readPrivate} />
     {uploading && <p role="status">Đang tải hóa đơn JSON lên IPFS…</p>}
     {latestUpload?.data && <p role="status">Đã lưu hóa đơn JSON.</p>}
     {latestUpload?.error && <Notice tone="error" title="Chưa tải được hóa đơn JSON lên IPFS.">
@@ -113,8 +116,10 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
     </Notice>}
     {!result && !uploading && <p role="status">Đang tải hóa đơn…</p>}
     {result?.error && !uploading && !latestUpload?.error &&
-      <Notice tone="error" title={errorText(result.error, 'Hóa đơn JSON chưa có CID.')}/>}
-    {savedInvoice && <>
+      <StatusPanel inline label="Hóa đơn điện tử" tone={result.error.status === 404 ? 'pending' : 'error'}
+        title={errorText(result.error, 'Hóa đơn điện tử chưa sẵn sàng.')} />}
+    {savedInvoice && <details open={!compact}>
+      <summary>Digital Invoice JSON · Xem nội dung</summary>
       <KeyValue label="Order ID" value={savedInvoice.order_id}/>
       <KeyValue label="Tổng hóa đơn" value={`${savedInvoice.total_myusd} MyUSD`}/>
       <KeyValue label="Tỷ giá tham khảo" value={`${savedInvoice.vnd_per_myusd} VND/MyUSD`}/>
@@ -123,7 +128,7 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
           {item.name} · Số lượng {item.quantity} · {item.unit_price} MyUSD
         </li>)}
       </ul>
-    </>}
+    </details>}
     <div className="actions">
       {mayUpload && <Button onClick={() => setUploadRevision(value => value + 1)}>
         {latestUpload?.error ? 'Thử tải lên lại' : 'Tải lên hóa đơn JSON'}
@@ -158,8 +163,13 @@ export function PaidInvoiceHistory({ readPrivate }) {
   return <div className="stack">
     <div className="actions"><Button variant="neutral" disabled={!result} onClick={reload}>Làm mới lịch sử</Button></div>
     {!result && <Card><p role="status">Đang tải lịch sử…</p></Card>}
-    {result?.error && <Notice tone="error" title={errorText(result.error, 'Không tìm thấy lịch sử hóa đơn.')}/>}
-    {result?.data && rows.length === 0 && <Card><p>Ví này chưa có hóa đơn đã xác minh thanh toán.</p></Card>}
+    {result?.error && <StatusPanel label="Lịch sử" title="Chưa tải được lịch sử hóa đơn">
+      {errorText(result.error, 'Không tìm thấy lịch sử hóa đơn.')}
+    </StatusPanel>}
+    {result?.data && rows.length === 0 && <StatusPanel label="Lịch sử" tone="empty" title="Chưa có hóa đơn đã thanh toán"
+      actions={<a className="button button--primary" href="#/customer/catalog">Khám phá cửa hàng</a>}>
+      Hóa đơn sẽ xuất hiện tại đây sau khi thanh toán được xác minh.
+    </StatusPanel>}
     {rows.map(row => {
       const key = historyKey(row)
       return <div key={key} className="stack"><Card className="stack document-card">

@@ -78,6 +78,18 @@ class InvoiceReader:
                 or decimals != MYUSD_DECIMALS
             ):
                 raise ValueError('Invalid invoice status or token decimals')
+            # Read both historical amounts from the same getter call. Older interfaces
+            # without this pair can still return the original price and status.
+            names = [item.get('name') for item in outputs]
+            history = ('discountAmount', 'paidAmount')
+            if any(name in names for name in history):
+                for name in history:
+                    if names.count(name) != 1:
+                        raise ValueError('Incomplete or ambiguous invoice history')
+                    index = names.index(name)
+                    if outputs[index]['type'] != 'uint256' or index in fields.values():
+                        raise ValueError('Invalid invoice history mapping')
+                    fields[name] = index
             return cls(web3, getter, fields, statuses, decimals, configured_chain_id())
         except (KeyError, TypeError, ValueError, Web3Exception) as error:
             raise PaymentConfigurationError('Invalid public invoice getter configuration') from error
@@ -126,4 +138,15 @@ class InvoiceReader:
         }
         if 'order_id' in self.fields:
             invoice['order_id'] = result[self.fields['order_id']]
+        if 'paidAmount' in self.fields:
+            discount = result[self.fields['discountAmount']]
+            paid = result[self.fields['paidAmount']]
+            if status == 'unpaid':
+                if discount or paid:
+                    raise InvalidInvoiceData('Unexpected payment on unpaid invoice')
+            elif paid <= 0 or discount < 0 or paid + discount != amount:
+                raise InvalidInvoiceData('Inconsistent invoice payment')
+            else:
+                invoice.update(discount_base_units=str(discount), discount_amount=myusd_amount(discount),
+                               paid_base_units=str(paid), paid_amount=myusd_amount(paid))
         return invoice

@@ -20,6 +20,21 @@ page.on('request', request => {
 const pass = label => { checks.push(label); console.log('PASS ' + label) }
 const open = async hash => { await page.goto(base + hash) }
 const overflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+async function noInvoicePrompt() {
+  assert.equal(await page.getByText('Bạn đã có hóa đơn?', { exact: true }).count(), 0)
+  assert.equal(await page.locator('main a[href="#/customer/checkout"]').count(), 0)
+}
+async function loading(game, width) {
+  const panel = page.locator('.catalog-loading')
+  await panel.getByRole('heading', { name: 'Đang tải tài khoản ' + game, exact: true }).waitFor()
+  const image = panel.getByRole('img', { name: game === 'TFT' ? 'Sion tạo dáng' : 'Jason tại Vice City' })
+  await image.evaluate(img => img.decode())
+  await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+  assert.equal(await panel.locator('i').count(), 3)
+  await overflow()
+  await page.screenshot({ path: fileURLToPath(new URL(`loading-${game.replace(' ', '')}-${width}.png`, output)), fullPage: true })
+  await panel.waitFor({ state: 'hidden' })
+}
 async function api(path) {
   const response = await context.request.get(base + 'api/catalog/' + path)
   assert.equal(response.status(), 200)
@@ -35,7 +50,15 @@ try {
     await open('#/customer/home')
     await page.getByRole('link', { name: 'Xem tài khoản TFT', exact: true }).waitFor()
     assert.equal(await page.locator('.game-card').count(), 2)
+    await noInvoicePrompt()
+    await page.getByRole('button', { name: 'Kết nối MetaMask', exact: true }).click()
+    await page.getByRole('heading', { name: 'Chưa tìm thấy MetaMask', exact: true }).waitFor()
+    const start = Date.now()
     await page.getByRole('link', { name: 'Xem tài khoản TFT', exact: true }).click()
+    await loading('TFT', width)
+    assert.ok(Date.now() - start >= 1500)
+    assert.equal(await page.locator('.wallet-feedback').count(), 0)
+    await noInvoicePrompt()
     await page.getByText('12 tài khoản', { exact: true }).waitFor()
     assert.equal(await page.locator('.catalog-product').count(), 12)
     await overflow()
@@ -47,10 +70,13 @@ try {
     await page.getByRole('heading', { name: tft.items[0].name, exact: true }).waitFor()
     await overflow()
     await page.screenshot({ path: fileURLToPath(new URL(`detail-${width}.png`, output)), fullPage: true })
-    await page.getByRole('link', { name: 'Tôi đã có hóa đơn', exact: true }).click()
+    await page.getByRole('button', { name: 'Đặt mua tài khoản', exact: true }).waitFor()
+    await open('#/customer/checkout')
     assert.equal(new URL(page.url()).hash, '#/customer/checkout')
-    assert.equal(await page.getByLabel('Invoice ID từ Merchant', { exact: true }).inputValue(), '')
+    assert.equal(await page.getByLabel('Mã hóa đơn từ người bán', { exact: true }).inputValue(), '')
     await open('#/customer/catalog?game=gta6')
+    await loading('GTA 6', width)
+    await noInvoicePrompt()
     await page.getByText('6 tài khoản', { exact: true }).waitFor()
     assert.equal(await page.locator('.catalog-product').count(), 6)
     await page.evaluate(() => {

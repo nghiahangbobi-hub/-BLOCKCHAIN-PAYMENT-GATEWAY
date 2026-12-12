@@ -7,7 +7,7 @@ from web3 import Web3
 from web3.providers import BaseProvider
 
 from app.gateway import CHAIN_ID, PaymentConfigurationError
-from app.invoice_read import InvoiceReader
+from app.invoice_read import InvalidInvoiceData, InvoiceReader
 from app.main import app, invoice_reader
 
 
@@ -137,3 +137,35 @@ def test_timeout_is_reported_separately():
             assert client.get('/invoices', params={'invoice_id': '7'}).status_code == 504
     finally:
         del app.dependency_overrides[invoice_reader]
+
+
+@pytest.mark.parametrize('status,discount,paid', [
+    (7, 0, 0), (9, 1200, 10800), (11, 0, 12000), (11, 1200, 10800),
+    (7, 0, 12000), (9, 0, 0), (11, 1200, 10801),
+])
+def test_public_payment_history(setup_reader, monkeypatch, status, discount, paid):
+    # Reversed fields exercise mapping by ABI name, not fixed positions.
+    monkeypatch.setattr(__name__ + '.OUTPUTS', OUTPUTS + [
+        {'name': 'paidAmount', 'type': 'uint256'}, {'name': 'discountAmount', 'type': 'uint256'},
+    ])
+    setup_reader.tuple_output = True
+    setup_reader.values = (MERCHANT, 12000, status, 'ORDER-7', paid, discount)
+    reader = InvoiceReader.from_config()
+    if (status == 7 and paid) or (status != 7 and paid + discount != 12000):
+        with pytest.raises(InvalidInvoiceData):
+            reader.read('7')
+        return
+    invoice = reader.read('7')
+    if status == 7:
+        assert 'paid_amount' not in invoice and 'discount_amount' not in invoice
+    else:
+        assert invoice['paid_base_units'] == str(paid)
+        assert invoice['discount_base_units'] == str(discount)
+        assert invoice['paid_amount'] == ('108.00' if discount else '120.00')
+        assert invoice['discount_amount'] == ('12.00' if discount else '0.00')
+
+
+def test_partial_history_is_not_a_legacy_getter(setup_reader, monkeypatch):
+    monkeypatch.setattr(__name__ + '.OUTPUTS', OUTPUTS + [{'name': 'paidAmount', 'type': 'uint256'}])
+    with pytest.raises(PaymentConfigurationError):
+        InvoiceReader.from_config()
