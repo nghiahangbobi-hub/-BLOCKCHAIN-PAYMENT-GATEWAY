@@ -3,6 +3,8 @@ import { usePayment } from '../../../app/providers/usePayment.js'
 import { useEffect } from 'react'
 import { vipTier } from '../../marketplace/model/marketplace.js'
 import { VIP_TIERS, loyaltyProgress } from '../model/loyalty.js'
+import TierArtwork from '../components/TierArtwork.jsx'
+import { manifest } from '../../../integrations/web3/liveApi.js'
 import { Button, Card, Heading, KeyValue, Notice } from '../../../shared/ui/index.jsx'
 export default function LoyaltyPage() {
   const payment = usePayment()
@@ -20,11 +22,11 @@ export default function LoyaltyPage() {
           title={busy ? 'Đang đọc NFT và hạng…' : 'Chưa tải được NFT'}>
           {busy ? 'Đang kiểm tra quyền lợi trên ví của bạn.' : 'Kiểm tra kết nối và chọn Đọc lại NFT / hạng. Giá thanh toán vẫn được kiểm tra tại bước thanh toán.'}
         </StatusPanel>
-        : <Card className="loyalty-current"><div className="stack"><span className="loyalty-badge">{tier.toUpperCase()}</span><h2>{nfts.count} NFT sở hữu</h2><p>Giảm giá hiện tại: {nfts.discountBps / 100}%</p></div>
+        : <Card className="loyalty-current"><div className="loyalty-summary"><TierArtwork key={tier} name={tier} uri={manifest.nftImages?.[tier.toLowerCase()]} /><div className="stack"><span className="loyalty-badge">{tier.toUpperCase()}</span><h2>{nfts.count} NFT sở hữu</h2><p>Giảm giá hiện tại: {nfts.discountBps / 100}%</p></div></div>
           <div className="stack loyalty-progress">{progress ? <><h3>{progress.next ? `Tiến độ lên ${progress.next}` : 'Đã đạt hạng Diamond'}</h3><strong>{progress.next ? `${progress.count} / ${progress.target} NFT` : `${progress.count} NFT sở hữu`}</strong><progress aria-label={progress.next ? `Tiến độ lên ${progress.next}` : 'Hạng Diamond'} max="100" value={progress.percent} /></>
             : <Notice title="Chưa đối chiếu được tiến độ">Đọc lại NFT để cập nhật. Ưu đãi thanh toán được kiểm tra lại tại Checkout.</Notice>}
             <p className="muted">Nhận 1 NFT khi thực trả trên 100 MyUSD.</p><p className="muted">NFT mới áp dụng từ lần thanh toán tiếp theo.</p></div></Card>}
-    <div className="vip-tiers">{VIP_TIERS.map(({ name, bps, range }) => <Card key={bps} className={`stack vip-tier ${!failed && nfts?.discountBps === bps ? 'vip-current' : ''}`} aria-label={`Hạng ${name}${!failed && nfts?.discountBps === bps ? ' hiện tại' : ''}`}><h2>{name.toUpperCase()}</h2><p className="amount">{bps / 100}%</p><p className="muted">{range}</p>{!failed && nfts?.discountBps === bps && <p className="vip-current-label">Hạng hiện tại</p>}</Card>)}</div>
+    <div className="vip-tiers">{VIP_TIERS.map(({ name, bps, range }) => <Card key={bps} className={`stack vip-tier ${!failed && nfts?.discountBps === bps ? 'vip-current' : ''}`} aria-label={`Hạng ${name}${!failed && nfts?.discountBps === bps ? ' hiện tại' : ''}`}><TierArtwork name={name} uri={manifest.nftImages?.[name.toLowerCase()]} /><h2>{name.toUpperCase()}</h2><p className="amount">{bps / 100}%</p><p className="muted">{range}</p>{!failed && nfts?.discountBps === bps && <p className="vip-current-label">Hạng hiện tại</p>}</Card>)}</div>
     <Notice title="Loyalty NFT là huy hiệu không chuyển nhượng">Không cộng dồn mức giảm giữa các hạng. Lịch sử thanh toán giữ nguyên ưu đãi đã áp dụng.</Notice>
     {!failed && nfts?.count === '0' && <StatusPanel label="NFT" tone="empty" title="Ví chưa sở hữu Loyalty NFT"
       actions={<a className="button button--primary" href="#/customer/catalog">Khám phá cửa hàng</a>}>

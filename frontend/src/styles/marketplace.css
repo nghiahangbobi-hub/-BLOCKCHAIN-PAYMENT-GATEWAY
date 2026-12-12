@@ -75,7 +75,14 @@
 .loyalty-current { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 48px; min-height: 286px; padding: 24px; }
 .loyalty-badge { align-self: flex-start; display: inline-flex; align-items: center; min-height: 48px; padding: 12px 24px; background: #1d355d; color: var(--focus); font-size: 18px; font-weight: 700; border-radius: 12px; }
 .loyalty-current h2 { font-size: 34px; line-height: 1.25; }
-.loyalty-current > .stack:first-child > p { color: var(--muted); font-size: 20px; }
+.loyalty-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; min-width: 0; }
+.loyalty-summary > .stack { flex: 1 1 180px; min-width: 0; }
+.loyalty-summary p { color: var(--muted); font-size: 20px; }
+.tier-artwork { display: grid; place-items: center; width: 160px; max-width: 100%; aspect-ratio: 1; border-radius: 16px; overflow: hidden; background: #111c30; }
+.tier-artwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tier-artwork-fallback { padding: 16px; color: var(--muted); text-align: center; font-size: 14px; }
+.loyalty-summary .tier-artwork { width: 128px; flex: 0 0 128px; }
+.vip-tier .tier-artwork { align-self: center; }
 .loyalty-progress { padding: 12px 24px 12px 0; gap: 20px; }
 .loyalty-progress h3 { font-size: 18px; font-weight: 600; }
 .loyalty-progress > strong { font-size: 26px; }

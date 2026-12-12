@@ -1,11 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loyaltyProgress, readInvoiceReward } from '../src/features/loyalty/model/loyalty.js'
+import { loyaltyProgress, readInvoiceReward, tierArtworkSources } from '../src/features/loyalty/model/loyalty.js'
 
 const gateway = '0x' + '11'.repeat(20), customer = '0x' + '22'.repeat(20)
 const invoice = { status: 'Paid', invoiceId: '9007199254740993', paidAmount: '100.01', customer }
 const collection = (tokenId = 7n) => ({ REWARD_THRESHOLD_RAW: async () => 10000n,
   rewardTokenId: async (address, id) => { assert.equal(address, gateway); assert.equal(id, 9007199254740993n); return tokenId }, ownerOf: async () => customer })
+
+test('rank artwork resolves public IPFS images with a fallback, without accepting unsafe URI schemes', () => {
+  assert.deepEqual(tierArtworkSources('ipfs://bafybeia6wiusnsyqvs4h5knbk7dhz3xlen77diosi2jvy3hvcmw5ecnrpq'), [
+    'https://gateway.pinata.cloud/ipfs/bafybeia6wiusnsyqvs4h5knbk7dhz3xlen77diosi2jvy3hvcmw5ecnrpq',
+    'https://ipfs.io/ipfs/bafybeia6wiusnsyqvs4h5knbk7dhz3xlen77diosi2jvy3hvcmw5ecnrpq',
+  ])
+  for (const uri of [undefined, '', 'javascript:alert(1)', 'data:image/svg+xml,test', 'https://example.com/image.png', 'ipfs://bafytest/../private']) assert.deepEqual(tierArtworkSources(uri), [])
+})
 
 test('VIP progress follows accepted D03 boundaries while contract bps remains authoritative', () => {
   assert.deepEqual(loyaltyProgress('0', 0), { next: 'Silver', target: '1', count: '0', percent: 0 })

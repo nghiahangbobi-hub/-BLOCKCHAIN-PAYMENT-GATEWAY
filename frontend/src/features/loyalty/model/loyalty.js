@@ -9,6 +9,14 @@ export const VIP_TIERS = [
   { name: 'Diamond', bps: 2000, minimum: 5n, range: 'Từ 5 NFT' },
 ]
 
+// Public artwork from the deployment manifest; never a source of wallet tier/discount.
+export function tierArtworkSources(uri) {
+  if (typeof uri !== 'string' || !/^ipfs:\/\/(?:bafy[a-z2-7]+|Qm[1-9A-HJ-NP-Za-km-z]+)(?:\/[^?#\\\s]*)?$/.test(uri)) return []
+  const path = uri.slice(7)
+  if (path.split('/').some(part => part === '.' || part === '..')) return []
+  return ['https://gateway.pinata.cloud/ipfs/', 'https://ipfs.io/ipfs/'].map(gateway => gateway + path)
+}
+
 export function loyaltyProgress(count, bps) {
   if (typeof count !== 'string' || !/^\d+$/.test(count)) return null
   const owned = BigInt(count), index = VIP_TIERS.findIndex(tier => tier.bps === bps)
