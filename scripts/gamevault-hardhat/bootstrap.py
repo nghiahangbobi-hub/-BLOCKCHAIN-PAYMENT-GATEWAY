@@ -29,6 +29,7 @@ migrations = (
     'setup/epic04/001_siwe.sql', 'setup/epic04/002_documents.sql', 'setup/epic04/003_receipts.sql',
     'migrations/005_payment_listener_checkpoints.sql', 'setup/epic03/003_listener_checkpoint_access.sql',
     'migrations/004_bpg21_document_catalog.sql', 'setup/epic04/004_public_profile_access.sql',
+    'migrations/006_marketplace.sql',
 )
 with psycopg.connect(db.format('postgres', postgres['POSTGRES_PASSWORD']), connect_timeout=8, autocommit=True) as conn:
     for relative in migrations:

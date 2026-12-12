@@ -115,11 +115,14 @@ class GatewayAdapter:
         expected_contract = self.token if operation == 'approve' else self.gateway
         target = address(transaction['to'])
         direct = target == address(expected_contract.address)
-        delegated_create = (not direct and operation == 'create' and transaction.get('type') == 4
-                            and receipt.get('type') == 4 and address(receipt['from']) == row['wallet_address'])
+        # A wallet may initialize delegation with type 4, then reuse its wrapper with type 2.
+        # The trusted Gateway event plus persisted identity/history remains mandatory below.
+        delegated = (not direct and operation in {'create', 'pay', 'withdraw'} and transaction.get('type') in {2, 4}
+                     and receipt.get('type') == transaction.get('type')
+                     and address(receipt['from']) == row['wallet_address'])
         if (receipt.transactionHash != HexBytes(row['tx_hash']) or transaction.hash != receipt.transactionHash
                 or address(transaction['from']) != row['wallet_address']
-                or address(receipt['to']) != target or not (direct or delegated_create)):
+                or address(receipt['to']) != target or not (direct or delegated)):
             raise OperationalConflict('Transaction does not match persisted attempt')
         receipt_block = self.web3.eth.get_block(receipt.blockNumber)
         if receipt.blockHash != receipt_block.hash:
@@ -164,7 +167,7 @@ class GatewayAdapter:
             observed = self._observation(verified_identity, receipt.blockNumber)
             if operation == 'create':
                 # A delegated create uses the Gateway event and immutable draft in place of outer calldata.
-                if delegated_create:
+                if delegated:
                     matches_create = (data['orderId'] == row.get('draft_order_id')
                                       and myusd_amount(data['amount']) == row.get('draft_total_amount'))
                 else:
@@ -177,7 +180,7 @@ class GatewayAdapter:
                 historical = self.gateway.functions.getInvoice(int(invoice_id)).call(block_identifier=receipt.blockNumber)
                 if (address(data['customer']) != row['wallet_address'] or observed.status == 'Unpaid'
                         or address(data['merchant']) != observed.merchant or data['originalAmount'] != observed.original_raw
-                        or data['paidAmount'] != args['expectedPaidRaw'] or data['paidAmount'] <= 0
+                        or (direct and data['paidAmount'] != args['expectedPaidRaw']) or data['paidAmount'] <= 0
                         or data['originalAmount'] != data['discountAmount'] + data['paidAmount']
                         or address(historical[4]) != row['wallet_address']
                         or historical[5] != data['discountAmount'] or historical[6] != data['paidAmount']):

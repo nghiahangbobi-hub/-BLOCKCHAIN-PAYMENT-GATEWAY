@@ -79,12 +79,13 @@ def test_create_decodes_real_abi_and_never_guesses_counter(chain):
     assert resolved.invoice.order_id == 'order'
 
 
-def test_delegated_create_binds_gateway_event_to_draft_and_invoice(chain):
+@pytest.mark.parametrize('wrapper_type', [2, 4])
+def test_delegated_create_binds_gateway_event_to_draft_and_invoice(chain, wrapper_type):
     row, transaction, receipt = create_receipt(chain)
     row.update(draft_order_id='order', draft_total_amount='29.00')
     wrapper = '0x' + '42' * 20
-    transaction.update(type=4, to=wrapper, input='0xcef6d209')
-    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=4, to=wrapper, **{'from': WALLET}))
+    transaction.update(type=wrapper_type, to=wrapper, input='0xcef6d209')
+    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=wrapper_type, to=wrapper, **{'from': WALLET}))
 
     resolved = chain[0].verify_receipt(row)
     assert resolved.status == 'Success'
@@ -94,7 +95,7 @@ def test_delegated_create_binds_gateway_event_to_draft_and_invoice(chain):
         with pytest.raises(OperationalConflict):
             chain[0].verify_receipt({**row, **wrong})
 
-    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=4, to=wrapper, status=0, **{'from': WALLET}))
+    chain[1].get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=wrapper_type, to=wrapper, status=0, **{'from': WALLET}))
     assert chain[0].verify_receipt(row).status == 'Unknown'
 
 
@@ -130,8 +131,9 @@ def test_missing_expected_event_never_completes_create(chain):
         chain[0].verify_receipt(row)
 
 
-@pytest.mark.parametrize('operation', ['approve', 'pay', 'withdraw'])
-def test_other_operations_are_bound_to_input_sender_identity_and_historical_event(chain, operation):
+@pytest.mark.parametrize('operation,delegated', [('approve', None), ('pay', None), ('withdraw', None),
+                                                ('pay', 4), ('withdraw', 4), ('pay', 2), ('withdraw', 2)])
+def test_other_operations_are_bound_to_input_sender_identity_and_historical_event(chain, operation, delegated):
     adapter, eth, state = chain
     merchant = WALLET if operation == 'withdraw' else '0x' + '34' * 20
     state['invoice'] = [merchant, 'order', 2900, 2 if operation == 'withdraw' else 1, WALLET, 290, 2610]
@@ -153,11 +155,40 @@ def test_other_operations_are_bound_to_input_sender_identity_and_historical_even
     fn, args = {'approve': ('approve', [adapter.gateway.address, 2610]),
                 'pay': ('payInvoice', [1, 2610]), 'withdraw': ('withdrawFunds', [1])}[operation]
     transaction = {'hash': HASH, 'from': WALLET, 'to': contract.address, 'input': contract.encode_abi(fn, args=args)}
+    if delegated:
+        wrapper = '0x' + '42' * 20
+        transaction.update(type=delegated, to=wrapper, input='0xcef6d209')
+        receipt = AttributeDict(dict(receipt, type=delegated, to=wrapper, **{'from': WALLET}))
     eth.get_transaction_receipt = lambda _: receipt
     eth.get_transaction = lambda _: AttributeDict(transaction)
     row = {'chain_id': 11155111, 'gateway_address': adapter.gateway.address.lower(), 'wallet_address': WALLET.lower(),
            'operation': operation, 'invoice_id': '1', 'tx_hash': HASH.to_0x_hex()}
     assert adapter.verify_receipt(row).status == 'Success'
+    if delegated:
+        # A type-4 wrapper does not relax the sender, emitter, historical amount or canonical proof.
+        transaction['from'] = '0x' + '56' * 20
+        with pytest.raises(OperationalConflict):
+            adapter.verify_receipt(row)
+        transaction['from'] = WALLET
+        eth.get_transaction_receipt = lambda _: AttributeDict(dict(receipt, type=0))
+        with pytest.raises(OperationalConflict):
+            adapter.verify_receipt(row)
+        foreign = AttributeDict(dict(log, address=adapter.token.address))
+        eth.get_transaction_receipt = lambda _: AttributeDict(dict(receipt, logs=[foreign]))
+        with pytest.raises(OperationalConflict):
+            adapter.verify_receipt(row)
+        eth.get_transaction_receipt = lambda _: AttributeDict(dict(receipt, logs=[log, log]))
+        with pytest.raises(OperationalConflict):
+            adapter.verify_receipt(row)
+        original_invoice = state['invoice'][:]
+        state['invoice'][6] = 2609
+        eth.get_transaction_receipt = lambda _: receipt
+        with pytest.raises(OperationalConflict):
+            adapter.verify_receipt(row)
+        state['invoice'] = original_invoice
+        eth.get_transaction_receipt = lambda _: AttributeDict(dict(receipt, status=0))
+        assert adapter.verify_receipt(row).status == 'Unknown'
+        eth.get_transaction_receipt = lambda _: receipt
     row['invoice_id'] = '2'
     if operation != 'approve':
         with pytest.raises(OperationalConflict):
