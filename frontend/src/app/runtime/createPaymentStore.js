@@ -11,6 +11,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
   const empty = () => ({ wallet: null, authenticated: false, view: null, snapshot: null, invoices: [], merchantLoaded: false, unresolved: [],
     reference: null, attempt: null, nfts: null, assets: null, createdInvoice: null, busy: false, activity: null, message: null, issue: null,
     walletChange: null, sessionNotice: null, workflow: null, workflowHidden: false, revision: 0,
+    invoicePublication: null, documentRevision: 0,
     allowancePending: null, allowanceStatus: null, draft: newDraft() })
   let state = empty(), generation = 0, locked = false, selected = null, queuedRead = null, role = 'customer', running = false, restorePending = false
   let activeRoute = null, navigation = 0, invoiceProbe = null
@@ -55,7 +56,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
   const clearPrivate = () => {
     sessionVersion++; clearTimeout(expiryTimer); expiryTimer = null
     patch({ authenticated: false, invoices: [], merchantLoaded: false, unresolved: [], snapshot: null, reference: null, attempt: null, createdInvoice: null, assets: null, nfts: null,
-      allowancePending: null, allowanceStatus: null, workflow: null, workflowHidden: false })
+      allowancePending: null, allowanceStatus: null, workflow: null, workflowHidden: false, invoicePublication: null, documentRevision: 0 })
   }
   function acceptSession(session) {
     const expires = Date.parse(session?.expires_at)
@@ -137,6 +138,20 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     workflowStage('refreshing')
     const version = sessionVersion
     const valid = () => current() && state.authenticated && version === sessionVersion
+    if (row.operation === 'create' && row.status === 'Success' && row.invoice_id && typeof client.publishInvoice === 'function') {
+      const publication = { invoiceId: row.invoice_id, wallet: address, status: 'pending' }
+      patch({ invoicePublication: publication })
+      // Publish the verified immutable snapshot while the Merchant session still
+      // owns the create, regardless of whether they open the invoice detail page.
+      // Storage failure cannot change the confirmed chain result.
+      void Promise.resolve().then(() => valid() ? client.publishInvoice(row.invoice_id, address) : undefined).then(result => {
+        if (valid() && state.invoicePublication === publication && result) {
+          patch({ invoicePublication: { ...publication, status: 'ready' }, documentRevision: state.documentRevision + 1 })
+        }
+      }).catch(() => {
+        if (valid() && state.invoicePublication === publication) patch({ invoicePublication: { ...publication, status: 'error' } })
+      })
+    }
     const reads = [collections(client, address, valid)]
     if (row.invoice_id && selected === row.invoice_id) reads.push((async () => {
       const view = await client.checkout(row.invoice_id, address)

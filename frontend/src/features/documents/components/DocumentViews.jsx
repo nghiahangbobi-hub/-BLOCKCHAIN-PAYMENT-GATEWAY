@@ -6,6 +6,7 @@ import { createMarketplaceApi } from '../../../integrations/api/marketplaceApi.j
 import { useMarketplace } from '../../marketplace/model/useMarketplace.js'
 import ReceiptStatus from './ReceiptStatus.jsx'
 import { usePayment } from '../../../app/providers/usePayment.js'
+import { useVisibleRefresh } from '../../../shared/lib/useVisibleRefresh.js'
 
 function errorText(error, missing) {
   if (error.status === 403) return 'Ví hiện tại không có quyền xem tài liệu này. Hãy đăng nhập lại bằng đúng ví.'
@@ -17,6 +18,7 @@ function errorText(error, missing) {
 }
 
 function useDocument(readPrivate, path) {
+  const { documentRevision = 0 } = usePayment()
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState(null)
   const requestKey = `${path}@${revision}`
@@ -30,7 +32,7 @@ function useDocument(readPrivate, path) {
       if (!signal.aborted) setResult({ requestKey, error })
     })
     return () => controller.abort()
-  }, [path, readPrivate, requestKey])
+  }, [path, readPrivate, requestKey, documentRevision])
   return { result: result?.requestKey === requestKey ? result : null, reload }
 }
 
@@ -50,9 +52,10 @@ export function PublicMerchantProfile({ merchant }) {
 }
 
 export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, autoUpload = false, compact = false }) {
-  const { perform } = usePayment()
+  const { perform, invoicePublication } = usePayment()
   const path = invoiceDocumentPath(invoice)
   const { result, reload } = useDocument(readPrivate, path)
+  useVisibleRefresh(reload, result?.error?.status === 404)
   const [uploadRevision, setUploadRevision] = useState(autoUpload ? 1 : 0)
   const [uploadResult, setUploadResult] = useState(null)
   useEffect(() => {
@@ -87,6 +90,8 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
       <h3>Hóa đơn điện tử (JSON)</h3>
       {uploading && <p role="status">Đang tải hóa đơn JSON lên IPFS…</p>}
       {latestUpload?.data && <p role="status">Đã lưu hóa đơn JSON.</p>}
+      {canUpload && invoicePublication?.invoiceId === invoice.invoice_id && invoicePublication.status === 'error' && !latestUpload?.data &&
+        <Notice tone="error" title="Chưa xuất bản được hóa đơn JSON">Kiểm tra dịch vụ lưu trữ và chọn tải lên hóa đơn JSON. Hóa đơn trên blockchain vẫn giữ nguyên.</Notice>}
       {latestUpload?.error && <Notice tone="error" title="Chưa tải được hóa đơn JSON lên IPFS.">
         Hóa đơn đã được xác minh. Lần thử lại chỉ gửi tài liệu.
       </Notice>}

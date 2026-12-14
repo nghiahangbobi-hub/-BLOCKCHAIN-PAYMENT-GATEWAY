@@ -6,6 +6,7 @@ import { createTransactions, operationsClient } from './transactions.js'
 import { quoteView,walletData } from '../../features/transactions/model/transactionModel.js'
 import { readInvoiceReward } from '../../features/loyalty/model/loyalty.js'
 import { createAllowanceClient } from './allowance.js'
+import { invoiceDocumentPath, putDocument } from '../api/documentApi.js'
 
 export { manifest }
 export const networkName = manifest.environment === 'local-simulation' ? 'Hardhat Local' : 'Sepolia'
@@ -59,6 +60,16 @@ export function createLiveApi(ethereum = window.ethereum) {
   }
   return {
     provider, api, wallet, session,
+    async publishInvoice(invoiceId, address) {
+      await session(address)
+      const gateway = manifest.contracts.PaymentGateway.address
+      const result = await putDocument(invoiceDocumentPath({ invoice_id: invoiceId, gateway_address: gateway }), address)
+      if (result?.invoice_id !== invoiceId || result.chain_id !== manifest.chainId
+        || getAddress(result.gateway_address) !== getAddress(gateway) || typeof result.cid !== 'string' || !result.cid) {
+        fail('invalid_response')
+      }
+      return result
+    },
     allowance: () => createAllowanceClient({ manifest, provider, session, wallet }),
     async signIn(address, current) {
       if (await wallet() !== getAddress(address)) fail('session_mismatch')

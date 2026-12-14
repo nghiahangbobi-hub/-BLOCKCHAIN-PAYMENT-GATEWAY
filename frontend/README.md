@@ -120,6 +120,11 @@ Receipt: Order chỉ đổi theo proof đã lưu; ví trả khác giữ PAYMENT_
 Không tải tài liệu riêng tư cho Customer trước khi backend đã đối soát đúng payer.
 
 Receipt tự kiểm tra khi đang chuẩn bị; lỗi có thể thử tạo lại qua API EPIC-04 hiện có, không gửi token.
+Sau create được xác minh, phiên Merchant tự xuất bản JSON từ snapshot backend, kể cả
+khi tạo từ Order và không mở trang chi tiết. Customer chỉ đọc JSON đã xuất bản;
+404 được kiểm tra lại tự động. Nếu IPFS ngừng hoạt động, khởi động lại Kubo rồi dùng
+thao tác thử lưu/tạo chứng từ với ví có quyền. Không tạo lại invoice hoặc thanh toán lại.
+JSON/PDF cần cả CID mapping trong DB, dữ liệu IPFS và khóa mã hóa ban đầu.
 Lỗi Receipt không chặn owner withdraw invoice Paid. Lịch sử lấy số tiền đã trả; ví và
 NFT/VIP đọc từ chain. Dashboard tổng hợp danh sách invoice qua app đầy đủ, kiểm lại chain,
 chỉ cộng thực thu còn Paid vào khoản có thể rút. Không dùng giá catalog hoặc quote mới

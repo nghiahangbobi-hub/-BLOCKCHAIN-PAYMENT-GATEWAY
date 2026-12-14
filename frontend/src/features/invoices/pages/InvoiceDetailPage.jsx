@@ -46,7 +46,7 @@ export default function InvoiceDetailPage({ route }) {
       </Card></div>
       {payment.authenticated && <InvoiceDocuments compact key={`${payment.wallet.address}:${invoice.id}:${created ? payment.createdInvoice.attemptId : ''}`}
         invoice={{ invoice_id: invoice.id, gateway_address: manifest.contracts.PaymentGateway.address }} readPrivate={payment.withDocumentSession}
-        canUpload={canUpload} autoUpload={!!created && isOwner} />}
+        canUpload={canUpload} autoUpload={!!created && isOwner && payment.invoicePublication?.invoiceId !== invoice.id} />}
       <details><summary>Thông tin xác minh hóa đơn</summary><InvoiceIdentity invoice={invoice} status={invoice.status} context={{ network: networkName, gateway: invoice.gateway, merchant: invoice.merchant }} /></details>
     </>}
     {confirmation && confirmation === observation && canWithdraw && <Modal className="marketplace-modal" title="Xác nhận rút tiền" onClose={() => setConfirmation(null)}><p className="amount">{invoice.actualPaid} MyUSD</p><KeyValue label="Hóa đơn" value={invoice.id} /><KeyValue label="Ví nhận" value={<Identifier value={invoice.merchant} />} /><KeyValue label="Phí gas" value="Xác nhận qua MetaMask" /><Notice title="Rút toàn bộ khoản thực thu">Chỉ chuyển sang Withdrawn sau khi xác minh giao dịch.</Notice><div className="marketplace-actions"><Button variant="neutral" onClick={() => setConfirmation(null)}>Hủy</Button><Button onClick={() => { setConfirmation(null); void payment.transact('withdraw') }}>Xác nhận rút</Button></div></Modal>}

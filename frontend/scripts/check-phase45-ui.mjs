@@ -48,6 +48,7 @@ try {
   })
   page.on('response', response => { if (response.status() >= 400 && !new URL(response.url()).pathname.startsWith('/api/')) console.error('UI resource', response.status(), new URL(response.url()).pathname) })
   let chainPaid = false, orderProjected = false, receiptIssued = false, receiptRetries = 0
+  let invoicePublished = false, storageRecovered = false
   const syncOrder = () => orderProjected ? order : { ...order, status: 'AWAITING_PAYMENT', actual_payer: null, verified_tx_hash: null }
   await context.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
@@ -56,6 +57,17 @@ try {
     if (request.method() !== 'GET' && !(request.method() === 'PUT' && scenario === 'receipt-retry'
       && path === `/api/documents/receipts/${manifest.contracts.PaymentGateway.address}/7`)) writes.push({ method: request.method(), path })
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+    if (scenario === 'invoice-published' && path.startsWith('/api/documents/invoices/')) {
+      if (!invoicePublished) return reply({}, 404)
+      return reply({ chain_id: manifest.chainId, gateway_address: order.gateway_address, invoice_id: '7', cid: 'fixture-invoice',
+        document: { order_id: order.order_id, total_myusd: '120.00', vnd_per_myusd: '25000.00',
+          items: [{ name: 'Published invoice snapshot', quantity: '1', unit_price: '120.00' }] } })
+    }
+    if (scenario === 'receipt-recovered' && path.startsWith('/api/documents/receipts/')) {
+      if (!storageRecovered) return reply({}, 503)
+      return reply({ chain_id: manifest.chainId, gateway_address: order.gateway_address, invoice_id: '7',
+        receipt_id: uuid(10), cid: 'fixture-receipt' })
+    }
     if (scenario === 'order-sync') {
       if (path === '/api/purchase-requests/mine') return reply({ items: [] })
       if (path === '/api/orders/mine') return reply({ items: [syncOrder()] })
@@ -273,6 +285,19 @@ try {
   assert.equal(receiptRetries, 1)
   assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
   pass('PDF actions unlock only after canonical receipt metadata; retry sends one document request and no payment')
+  await goto(checkout, 'invoice-published')
+  await page.getByText('Hóa đơn điện tử chưa sẵn sàng.', { exact: true }).waitFor()
+  invoicePublished = true
+  await page.getByText('Xem nội dung hóa đơn', { exact: true }).click({ timeout: 16000 })
+  await page.getByText('Published invoice snapshot', { exact: false }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Tải lên hóa đơn JSON', exact: true }).count(), 0)
+  pass('Customer re-reads JSON after Merchant publication without uploading or refreshing the page')
+  await goto(checkout, 'receipt-recovered')
+  await page.getByRole('heading', { name: 'Dịch vụ biên lai chưa khả dụng', exact: true }).waitFor()
+  storageRecovered = true
+  await page.getByRole('heading', { name: 'Biên lai đã sẵn sàng', exact: true }).waitFor({ timeout: 16000 })
+  assert.equal(await page.getByRole('button', { name: 'Xem biên lai PDF', exact: true }).isEnabled(), true)
+  pass('Receipt metadata recovers from a storage 503 through GET polling, with no document or payment mutation')
   for (const [scenario, title] of Object.entries({
     invoice_not_found: 'Không tìm thấy hóa đơn', rpc_timeout: 'Chưa đọc được blockchain',
     pending: 'Đang xác minh giao dịch', unknown: 'Chưa hoàn tất yêu cầu',

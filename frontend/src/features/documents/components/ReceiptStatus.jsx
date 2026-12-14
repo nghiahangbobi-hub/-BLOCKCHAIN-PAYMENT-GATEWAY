@@ -76,7 +76,7 @@ export default function ReceiptStatus({ invoice, readPrivate, compact = false })
     }
   }, [check])
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
-  useVisibleRefresh(check, preparing)
+  useVisibleRefresh(check, !denied && (preparing || [503, 504].includes(result?.error?.status)))
 
   const title = !result ? 'Đang kiểm tra biên lai' : ready ? 'Biên lai đã sẵn sàng'
     : denied ? 'Ví hiện tại không có quyền xem biên lai' : preparing ? 'Biên lai chưa sẵn sàng' : 'Dịch vụ biên lai chưa khả dụng'

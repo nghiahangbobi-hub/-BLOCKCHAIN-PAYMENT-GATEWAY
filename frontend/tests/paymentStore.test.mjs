@@ -254,6 +254,37 @@ test('a late asset refresh cannot republish private data after SIWE expires', as
   assert.equal(store.getSnapshot().sessionNotice.reason, 'expired')
 })
 
+test('verified create publishes its JSON as the authenticated Merchant without opening invoice detail', async () => {
+  const { store, client } = fixture({ result: { operation: 'create', status: 'Success', invoice_id: '10', attempt_id: 'attempt-1', wallet_address: wallet } })
+  let uploads = 0
+  client.publishInvoice = async (id, address) => { uploads++; assert.equal(id, '10'); assert.equal(address, wallet); return { cid: 'stored' } }
+  await store.actions.connect()
+  await store.actions.transact('create', { items: [], total: '29.00' })
+  await flush()
+  assert.equal(uploads, 1)
+  assert.equal(store.getSnapshot().invoicePublication.status, 'ready')
+  assert.equal(store.getSnapshot().documentRevision, 1)
+  assert.equal(store.getSnapshot().workflow, null)
+})
+
+test('failed JSON publication never changes verified create success and late upload results are discarded after logout', async () => {
+  const { store, client } = fixture({ result: { operation: 'create', status: 'Success', invoice_id: '10', attempt_id: 'attempt-1', wallet_address: wallet } })
+  client.publishInvoice = async () => { throw Object.assign(Error(), { status: 503 }) }
+  await store.actions.connect()
+  await store.actions.transact('create', { items: [], total: '29.00' })
+  await flush()
+  assert.equal(store.getSnapshot().attempt.status, 'Success')
+  assert.equal(store.getSnapshot().invoicePublication.status, 'error')
+  assert.equal(store.getSnapshot().workflow, null)
+  let release
+  client.publishInvoice = () => new Promise(resolve => { release = resolve })
+  await store.actions.transact('create', { items: [], total: '29.00' })
+  await store.actions.logout()
+  release({ cid: 'late' }); await flush()
+  assert.equal(store.getSnapshot().invoicePublication, null)
+  assert.equal(store.getSnapshot().documentRevision, 0)
+})
+
 test('each wallet switch produces a dismissible notice without requesting a signature', async () => {
   const { store, client, listeners, calls } = fixture()
   store.start(); await flush()
