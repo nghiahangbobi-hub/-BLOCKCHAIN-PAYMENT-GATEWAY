@@ -527,6 +527,110 @@ test('restoring recovery keeps a cached attempt when verification is temporarily
   assert.equal(store.getSnapshot().reference.attemptId, 'still-open')
 })
 
+function missingPreparationFixture({ reference: update = {}, index = {}, invoice = {}, status = 404 } = {}) {
+  const f = fixture()
+  const cache = referenceCache(deployment, {
+    getItem: key => f.memory.get(key), setItem: (key, value) => f.memory.set(key, value), removeItem: key => f.memory.delete(key),
+  })
+  const reference = { attemptId: 'missing-prepare', operation: 'create', phase: 'preparing', draftId: 'existing-draft',
+    wallet, gateway, chainId: deployment.chainId, ...update }
+  const row = {
+    index: { draft_id: 'existing-draft', chain_id: deployment.chainId, gateway_address: gateway, merchant_address: wallet,
+      invoice_id: '10', order_id: 'existing-order', original_amount: '29.00', ...index },
+    invoice: { ...observation('10', 'Paid').invoice, merchant: wallet, orderId: 'existing-order', ...invoice },
+  }
+  const result = { invoices: [row], unresolved: [] }
+  f.client.api = async path => { f.calls.push(['api', path]); throw Object.assign(Error(), { status }) }
+  f.client.merchant = async () => result
+  f.store.actions.selectRoute({ role: 'merchant', page: 'orders', hash: '#/merchant/orders' })
+  cache.save(reference)
+  return { ...f, cache, reference, result }
+}
+
+test('restore releases a missing pre-signing create only after its exact draft has a verified invoice', async () => {
+  const { store, cache, calls } = missingPreparationFixture()
+  await store.actions.connect()
+  assert.equal(store.getSnapshot().authenticated, true)
+  assert.equal(store.getSnapshot().reference, null)
+  assert.equal(cache.read(wallet), null)
+  assert.equal(store.getSnapshot().invoices[0].invoice.status, 'Paid')
+  await store.actions.connect()
+  assert.equal(calls.filter(([kind]) => kind === 'api').length, 1, 'Reload must not restore the orphan again')
+  assert.equal(calls.filter(([kind]) => ['send', 'refresh'].includes(kind)).length, 0)
+})
+
+for (const [name, options] of [
+  ['temporary backend outage', { status: 503 }],
+  ['broadcast hash', { reference: { txHash: '0x' + 'ab'.repeat(32) } }],
+  ['wallet rejection awaiting evidence', { reference: { phase: 'wallet_rejected' } }],
+  ['withdraw operation', { reference: { operation: 'withdraw', invoiceId: '10' } }],
+  ['another draft', { index: { draft_id: 'another-draft' } }],
+  ['another chain', { index: { chain_id: 1 } }],
+  ['another Gateway', { index: { gateway_address: '0x' + 'bb'.repeat(20) } }],
+  ['another Merchant', { invoice: { merchant: '0x' + '22'.repeat(20) } }],
+  ['another Order ID', { invoice: { orderId: 'another-order' } }],
+  ['another invoice', { invoice: { invoiceId: '11' } }],
+  ['different amount', { invoice: { originalAmount: '30.00' } }],
+  ['unverified invoice', { invoice: { status: 'Unknown' } }],
+]) {
+  test(`missing preparation remains blocked with ${name}`, async () => {
+    const { store, cache, reference, calls } = missingPreparationFixture(options)
+    await store.actions.connect()
+    assert.equal(store.getSnapshot().reference.attemptId, reference.attemptId)
+    assert.equal(cache.read(wallet).attemptId, reference.attemptId)
+    assert.equal(calls.filter(([kind]) => ['send', 'refresh'].includes(kind)).length, 0)
+  })
+}
+
+test('releasing a superseded preparation retains genuine unresolved attempts and their write guard', async () => {
+  const { store, cache, result, calls } = missingPreparationFixture()
+  const pending = { attempt_id: 'real-withdraw', operation: 'withdraw', invoice_id: '10', status: 'Pending',
+    wallet_address: wallet, gateway_address: gateway, chain_id: deployment.chainId }
+  result.unresolved = [pending]
+  await store.actions.connect()
+  assert.equal(cache.read(wallet), null)
+  assert.deepEqual(store.getSnapshot().unresolved, [pending])
+  await store.actions.transact('withdraw')
+  assert.equal(store.getSnapshot().issue.code, 'unresolved')
+  assert.equal(calls.filter(([kind]) => kind === 'send').length, 0)
+})
+
+test('late invoice evidence after disconnect cannot clear a cached preparation', async () => {
+  const { store, client, cache, reference, result } = missingPreparationFixture()
+  let release
+  client.merchant = () => new Promise(resolve => { release = resolve })
+  const connecting = store.actions.connect()
+  await flush()
+  store.actions.clearLocalSession()
+  release(result)
+  await connecting
+  assert.equal(store.getSnapshot().authenticated, false)
+  assert.equal(cache.read(wallet).attemptId, reference.attemptId)
+})
+
+test('explicit recovery releases a superseded preparation without sending another create or withdraw', async () => {
+  const { store, client, cache, reference, calls } = missingPreparationFixture()
+  // Start with an authenticated runtime, then reproduce a lost prepare response.
+  cache.clear(wallet)
+  await store.actions.connect()
+  client.checkout = async id => observation(id, 'Paid')
+  await store.actions.readInvoice('10')
+  client.transactions = onReference => ({
+    send: async () => { onReference(reference); throw Object.assign(Error(), { status: 503 }) },
+    refresh: async () => { throw Object.assign(Error(), { status: 404 }) },
+  })
+  await store.actions.transact('create', { items: [], total: '29.00' })
+  assert.equal(store.getSnapshot().reference.attemptId, reference.attemptId)
+  await store.actions.recover()
+  const state = store.getSnapshot()
+  assert.equal(state.reference, null)
+  assert.equal(cache.read(wallet), null)
+  assert.equal(state.workflow, null)
+  assert.equal(state.view.invoice.status, 'Paid')
+  assert.equal(state.busy, false)
+  assert.equal(calls.filter(([kind]) => kind === 'send').length, 0)
+})
+
 test('local disconnect clears the UI without claiming to revoke a server session', async () => {
   const { store, calls } = fixture()
   await store.actions.connect(); store.actions.clearLocalSession()

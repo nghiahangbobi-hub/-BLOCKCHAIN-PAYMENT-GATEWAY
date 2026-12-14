@@ -189,6 +189,9 @@ Attempt Pending/Unknown khóa gửi mới. Cache theo chain/Gateway/wallet chỉ
 server cung cấp unresolved attempts có kiểm quyền. Recovery/refresh chỉ đọc hoặc gắn
 lại hash đã có để xác minh, không tự gửi create/approve/pay/withdraw. Đổi ví/mạng xóa
 state riêng tư và bỏ phản hồi đến muộn. Ngắt kết nối giao diện không thu hồi cookie server.
+Cache create ở bước `preparing` chỉ được giải phóng sau recovery 404 nếu cùng draft đã
+có một invoice được index và xác minh trên chain, khớp owner/mạng/Gateway/Order ID/số tiền.
+404 đơn lẻ, lỗi RPC hoặc tham chiếu đã có hash vẫn giữ chặn; unresolved thật vẫn được giữ.
 Pre-hash release/cancellation vẫn TBD; không tự mở khóa khi ví báo từ chối ký.
 
 ## Mục 4 — catalog và ghép EPIC-04

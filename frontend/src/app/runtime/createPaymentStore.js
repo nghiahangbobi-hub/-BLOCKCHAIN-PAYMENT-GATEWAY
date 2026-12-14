@@ -183,13 +183,48 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     try {
       const result = await client.api(`attempts/${reference.attemptId}/recovery`)
       attempt = result?.attempt
-    } catch {
+    } catch (error) {
+      if (error.status === 404 && await releaseSupersededPreparation(client, address, reference, current)) return
       // Keep recovery available when the backend cannot confirm the outcome.
     }
     if (!current()) return
     if (attempt?.attempt_id === reference.attemptId && recoveryState(reference, attempt).terminal
       && cache().read(address)?.attemptId === reference.attemptId) cache().clear(address)
     patch({ reference: cache().read(address) })
+  }
+  async function releaseSupersededPreparation(client, address, reference, current) {
+    // A 404 alone never proves a broadcast failed. Only release a pre-signing
+    // create when this exact draft already has an indexed, chain-verified invoice.
+    const samePreparation = value => value?.attemptId === reference?.attemptId
+      && value?.operation === 'create' && value.phase === 'preparing' && !value.txHash && !value.invoiceId
+      && typeof value.draftId === 'string' && !!value.draftId && value.draftId === reference.draftId
+      && value.chainId === deployment.chainId && value.wallet?.toLowerCase() === address?.toLowerCase()
+      && value.gateway?.toLowerCase() === deployment.contracts.PaymentGateway.address.toLowerCase()
+    if (!samePreparation(reference) || typeof client.merchant !== 'function') return false
+    const version = sessionVersion
+    const valid = () => current() && state.authenticated && version === sessionVersion
+    let result
+    try { result = await client.merchant(address) } catch (error) {
+      if (error.status === 401 || ['auth_required', 'session_mismatch'].includes(error.code)) throw error
+      return false
+    }
+    if (!valid() || !Array.isArray(result?.invoices) || !Array.isArray(result.unresolved)) return false
+    const matches = result.invoices.filter(({ index, invoice }) => index?.draft_id === reference.draftId
+      && index.chain_id === deployment.chainId
+      && index.gateway_address?.toLowerCase() === reference.gateway.toLowerCase()
+      && index.merchant_address?.toLowerCase() === address.toLowerCase()
+      && invoice?.merchant?.toLowerCase() === address.toLowerCase()
+      && typeof index.invoice_id === 'string' && /^[1-9]\d*$/.test(index.invoice_id)
+      && invoice.invoiceId === index.invoice_id && invoice.orderId === index.order_id
+      && typeof index.original_amount === 'string' && invoice.originalAmount === index.original_amount
+      && ['Unpaid', 'Paid', 'Withdrawn'].includes(invoice.status))
+    if (matches.length !== 1 || !samePreparation(cache().read(address))
+      || (state.reference && !samePreparation(state.reference))) return false
+    cache().clear(address)
+    patch({ reference: null,
+      ...(state.attempt?.attempt_id === reference.attemptId ? { attempt: null } : {}),
+      ...(role === 'merchant' ? { invoices: result.invoices, merchantLoaded: true, unresolved: result.unresolved } : {}) })
+    return true
   }
   async function snapshotFor(client, id, current) {
     if (!state.authenticated) return
@@ -408,7 +443,12 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const client = api(), address = state.wallet?.address
       const reference = manualHash ? { ...candidate, txHash: manualHash } : candidate
       if (!reference) return
-      const result = await client.transactions(() => {}).refresh(reference, address)
+      let result
+      try { result = await client.transactions(() => {}).refresh(reference, address) }
+      catch (error) {
+        if (error.status === 404 && await releaseSupersededPreparation(client, address, reference, current)) return
+        throw error
+      }
       if (!current() || !state.authenticated) return
       const row = result.attempt ?? result
       acceptAttempt(row)
