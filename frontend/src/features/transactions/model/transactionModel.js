@@ -29,6 +29,9 @@ export function displayError(error) {
     synchronizing: 'Dữ liệu thanh toán đang được đồng bộ. Vui lòng kiểm tra lại sau.',
     quote_changed: 'Số tiền đã thay đổi. Kiểm tra lại giá mới trước khi xác nhận.',
     unresolved: 'Có giao dịch chưa rõ kết quả. Kiểm tra trạng thái trước khi tiếp tục.',
+    allowance_pending: 'Hạn mức MyUSD đang chờ xác nhận. Kiểm tra trạng thái trước khi tiếp tục.',
+    allowance_unverified: 'Chưa xác minh được thay đổi hạn mức MyUSD. Kiểm tra giao dịch trong MetaMask.',
+    invalid_money: 'Nhập hạn mức MyUSD hợp lệ với tối đa hai chữ số thập phân.',
     invalid_invoice: 'Nhập mã hóa đơn là số nguyên dương.',
   }
   return (Object.hasOwn(known, error?.code) && known[error.code]) || 'Chưa hoàn tất thao tác. Kiểm tra kết nối và trạng thái ví trước khi tiếp tục.'

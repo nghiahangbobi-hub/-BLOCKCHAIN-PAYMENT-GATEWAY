@@ -102,6 +102,16 @@ class MarketplaceStore:
         except psycopg.Error:
             raise
 
+    def sold_product_ids(self, product_id=None):
+        """Read inventory finalized by verified Marketplace payments."""
+        with self.connection() as conn:
+            conn.execute('SET TRANSACTION READ ONLY')
+            conn.execute('SET LOCAL statement_timeout = 8000')
+            rows = conn.execute("""SELECT DISTINCT product_id FROM bpg_marketplace_reservations
+                WHERE status='CONSUMED' AND (%s::uuid IS NULL OR product_id=%s)""",
+                (product_id, product_id)).fetchall()
+        return [row['product_id'] for row in rows]
+
     def create_request(self, actor, product, idempotency_key):
         with self.connection() as conn:
             try:

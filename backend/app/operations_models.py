@@ -102,6 +102,7 @@ class Resolution:
     tx_hash: str
     status: str
     invoice: InvoiceObservation | None = None
+    payment_proof: dict | None = None
 
     def __post_init__(self):
         if self.identity is not None and not isinstance(self.identity, Identity):
@@ -112,6 +113,17 @@ class Resolution:
             raise ValueError('Invalid receipt resolution')
         if self.invoice is not None and (not isinstance(self.invoice, InvoiceObservation) or self.invoice.identity != self.identity):
             raise ValueError('Receipt and observation identity disagree')
+        if self.payment_proof is not None:
+            proof = self.payment_proof
+            if (self.operation != 'pay' or self.status != 'Success' or self.invoice is None
+                    or proof.get('status') != 'verified'
+                    or Identity(proof['chain_id'], proof['gateway_address'], proof['invoice_id']) != self.identity
+                    or tx_hash(proof['tx_hash']) != self.tx_hash
+                    or address(proof['historical_payment']['customer']) != self.wallet
+                    or address(proof['historical_payment']['merchant']) != self.invoice.merchant
+                    or proof['historical_payment']['original_base_units'] != str(self.invoice.original_raw)
+                    or proof['block_number'] != self.invoice.block_number or self.invoice.status == 'Unpaid'):
+                raise ValueError('Payment proof does not match the verified receipt')
 
 
 def validated_snapshot(order_id, items, total, exchange_rate):

@@ -130,18 +130,22 @@ class PaymentVerifier:
         if len(matches) != 1:
             raise NoMatchingPayment('Expected exactly one matching InvoicePaid event')
 
+        return self.proof_from_verified_event(matches[0], block, include_history=include_history)
+
+    def proof_from_verified_event(self, decoded, block, *, include_history=False):
+        """Build storage evidence after the caller has checked the receipt and event."""
         proof = {
             'status': 'verified',
             'chain_id': self.chain_id,
             'gateway_address': self.gateway,
-            'invoice_id': invoice_id,
-            'tx_hash': Web3.to_hex(receipt.transactionHash),
-            'block_number': receipt.blockNumber,
-            'block_hash': Web3.to_hex(receipt.blockHash),
-            'log_index': matches[0].logIndex,
+            'invoice_id': self.invoice_id(decoded),
+            'tx_hash': Web3.to_hex(decoded.transactionHash),
+            'block_number': decoded.blockNumber,
+            'block_hash': Web3.to_hex(decoded.blockHash),
+            'log_index': decoded.logIndex,
         }
         if include_history and self.historical_fields is not None:
-            proof['historical_payment'] = self.read_history(matches[0], block.timestamp)
+            proof['historical_payment'] = self.read_history(decoded, block.timestamp)
         return proof
 
     def read_history(self, decoded, timestamp):

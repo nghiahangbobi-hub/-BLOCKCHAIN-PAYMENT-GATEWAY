@@ -10,6 +10,8 @@ const wallet='0x1212121212121212121212121212121212121212'
 const other='0x3434343434343434343434343434343434343434'
 const hash='0x'+'11'.repeat(32), blockHash='0x'+'22'.repeat(32)
 const entries=Object.fromEntries(Object.entries(manifest.contracts).map(([name,c])=>[c.address.toLowerCase(),{name,iface:new Interface(c.abi)}]))
+let activeWallet=wallet
+let allowance=0n, allowanceWrites=0, approvalReceipt=null, allowanceEditing=false
 let auth=true, apiState='unpaid', rpcState=0n, recoveries=0, sends=0, unresolved=[], nftCount=0n, connected=false, merchantReads=0, requests=0
 const block={number:'0x64',hash:blockHash,parentHash:'0x'+'33'.repeat(32),timestamp:'0x6553f100',nonce:'0x0000000000000000',
   difficulty:'0x0',gasLimit:'0x1000000',gasUsed:'0x0',miner:ZeroAddress,extraData:'0x',transactions:[],baseFeePerGas:'0x1'}
@@ -23,20 +25,38 @@ let invoiceMerchant=other, signedMessages=0, logouts=0, pdfDownloads=0, document
 page.on('pageerror',e=>errors.push(e.message))
 await page.exposeFunction('liveRpc',async({method,params=[]})=>{
   if(method==='personal_sign'){signedMessages++;return '0x'+'11'.repeat(65)}
-  if(method==='eth_accounts')return connected?[wallet]:[]
-  if(method==='eth_requestAccounts'){requests++;connected=true;return [wallet]}
+  if(method==='eth_accounts')return connected?[activeWallet]:[]
+  if(method==='eth_requestAccounts'){requests++;connected=true;return [activeWallet]}
   if(method==='eth_chainId')return toQuantity(manifest.chainId)
   if(method==='eth_getBalance')return toQuantity(10n**18n)
   if(method==='eth_getCode')return '0x6000'
   if(method==='eth_blockNumber')return '0x64'
   if(method==='eth_getBlockByNumber')return block
-  if(method==='eth_sendTransaction'){sends++;throw Error('Unexpected signing in read/recovery browser check')}
+  if(method==='eth_sendTransaction'){
+    if(!allowanceEditing){sends++;throw Error('Unexpected transaction outside account allowance confirmation')}
+    const [tx]=params, myusd=manifest.contracts.MyUSD.address
+    assert.equal(tx.from.toLowerCase(),wallet)
+    assert.equal(tx.to.toLowerCase(),myusd.toLowerCase())
+    const iface=entries[tx.to.toLowerCase()].iface
+    const [spender,cap]=iface.decodeFunctionData('approve',tx.data)
+    assert.equal(spender.toLowerCase(),manifest.contracts.PaymentGateway.address.toLowerCase())
+    assert.equal(cap,50000n)
+    allowanceWrites++
+    allowance=cap
+    const event=iface.encodeEventLog('Approval',[wallet,spender,cap])
+    const position={blockHash,blockNumber:'0x64',transactionHash:hash,transactionIndex:'0x0'}
+    approvalReceipt={...position,from:wallet,to:myusd,status:'0x1',gasUsed:'0xa000',cumulativeGasUsed:'0xa000',
+      effectiveGasPrice:'0x1',logsBloom:'0x'+'00'.repeat(256),type:'0x2',contractAddress:null,
+      logs:[{...position,...event,address:myusd,logIndex:'0x0',removed:false}]}
+    return hash
+  }
+  if(method==='eth_getTransactionReceipt')return approvalReceipt
   if(method==='eth_call'){
     const entry=entries[params[0].to.toLowerCase()]
     const fragment=entry.iface.getFunction(params[0].data.slice(0,10))
     const values={getInvoice:[[invoiceMerchant,'test-order',2900n,rpcState,rpcState?wallet:ZeroAddress,0n,rpcState?2900n:0n]],
       myUsd:[manifest.contracts.MyUSD.address],loyalty:[manifest.contracts.MyUSDLoyaltyNFT.address],decimals:[2n],
-      quoteInvoice:[2900n,0n,2900n,0n],allowance:[0n],balanceOf:[entry.name==='MyUSD'?1000000n:nftCount],
+      quoteInvoice:[2900n,0n,2900n,0n],allowance:[allowance],balanceOf:[entry.name==='MyUSD'?1000000n:nftCount],
       discountBps:[nftCount?1000n:0n],tokenOfOwnerByIndex:[1n],tokenURI:['data:application/json;base64,e30=']}
     if(!values[fragment.name])throw Error('Unexpected contract call '+fragment.name)
     return entry.iface.encodeFunctionResult(fragment,values[fragment.name])
@@ -82,6 +102,8 @@ await page.route(url => url.pathname.startsWith('/api/'), async route=>{
     if(path.endsWith('/pdf')){pdfDownloads++;return route.fulfill({status:200,contentType:'application/pdf',body:'%PDF-1.4\n% fixture only\n%%EOF'})}
     if(path.endsWith('/history'))body=[]
     else if(path.includes('/merchant-profiles/')){status=404;body={detail:'No profile'}}
+    else if(path.includes('/receipts/'))body={chain_id:manifest.chainId,gateway_address:manifest.contracts.PaymentGateway.address,invoice_id:'1',
+      cid:'fixture-only',receipt_id:'00000000-0000-4000-8000-000000000001'}
     else body={chain_id:manifest.chainId,gateway_address:manifest.contracts.PaymentGateway.address,invoice_id:'1',cid:'fixture-only',
       document:{schema_version:1,order_id:'test-order',total_myusd:'29.00',vnd_per_myusd:'25000.00',items:[{name:'Test invoice item',quantity:'1',unit_price:'29.00'}]}}
   }
@@ -191,11 +213,11 @@ try {
   // Real wallet/session API boundaries are replaced only inside this test browser.
   auth=true;connected=true;merchantReads=0
   await go('#/customer/live?invoice=1&chain='+manifest.chainId+'&gateway='+manifest.contracts.PaymentGateway.address)
-  await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).waitFor()
-  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Cho phép sử dụng MyUSD'&&!b.disabled))
+  await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).waitFor()
+  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Cấp quyền 29.00 MyUSD'&&!b.disabled))
   assert.equal(merchantReads,0)
-  await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).click()
-  await page.getByRole('dialog',{name:'Xác nhận cho phép MyUSD',exact:true}).waitFor()
+  await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).click()
+  await page.getByRole('dialog',{name:'Xác nhận cấp quyền MyUSD',exact:true}).waitFor()
   assert.equal(sends,0)
   await page.getByRole('button',{name:'Quay lại',exact:true}).click()
   const beforeRequests=requests
@@ -203,12 +225,26 @@ try {
   await page.getByRole('dialog').getByRole('link',{name:'Tài khoản của tôi',exact:true}).click()
   await page.getByRole('heading',{name:'Tài khoản của tôi',exact:true}).waitFor()
   assert.equal(await page.getByRole('button',{name:'Kết nối MetaMask',exact:true}).count(),0)
+  await page.getByLabel('Hạn mức mới (MyUSD)',{exact:true}).fill('500,00')
+  await page.getByRole('button',{name:'Đặt hạn mức MyUSD',exact:true}).click()
+  const confirmAllowance=page.getByRole('dialog',{name:'Xác nhận hạn mức MyUSD',exact:true})
+  await confirmAllowance.getByText('500.00 MyUSD',{exact:true}).waitFor()
+  assert.equal(allowanceWrites,0)
+  allowanceEditing=true
+  await confirmAllowance.getByRole('button',{name:'Xác nhận trong MetaMask',exact:true}).click()
+  await page.getByRole('button',{name:'Kiểm tra lại giao dịch cấp quyền',exact:true}).click()
+  allowanceEditing=false
+  await page.getByText('Giao dịch cấp quyền đã xác nhận',{exact:true}).waitFor()
+  await page.getByText('500.00 MyUSD',{exact:true}).waitFor()
+  assert.equal(allowanceWrites,1)
   await page.goBack();await idle()
   assert.equal(requests,beforeRequests)
-  assert.equal(sends,0)
+  await page.getByRole('button',{name:'Thanh toán 29.00 MyUSD',exact:true}).waitFor()
+  assert.equal(await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).count(),0)
+  assert.equal(allowanceWrites,1)
   // Editing the ID invalidates the quote and confirmation immediately.
   await page.getByLabel('Mã hóa đơn từ người bán',{exact:true}).fill('2')
-  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).count(),0)
+  assert.equal(await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).count(),0)
   await page.getByRole('button',{name:'Kiểm tra hóa đơn',exact:true}).click();await idle()
   assert.match(page.url(),/invoice=2/)
   // Paid/Withdrawn are historical observations, independent of allowance/Receipt availability.
@@ -232,6 +268,7 @@ try {
   await page.getByRole('button',{name:'Rút tiền',exact:true}).click()
   await page.getByRole('dialog',{name:'Xác nhận rút tiền',exact:true}).waitFor()
   assert.equal(sends,0)
+  assert.equal(allowanceWrites,1)
   await page.getByRole('button',{name:'Hủy',exact:true}).click()
   invoiceMerchant=other
   apiState='unpaid';rpcState=0n
@@ -248,15 +285,21 @@ try {
     gateway_address:manifest.contracts.PaymentGateway.address.toLowerCase(),wallet_address:wallet,operation:'pay',status:'Unknown',tx_hash:hash}]
   await go('#/customer/checkout?invoice=1')
   await page.getByRole('button',{name:'Chọn lần thử',exact:true}).click()
+  await page.getByText('Đã chọn Thanh toán · Hóa đơn #1.',{exact:false}).waitFor()
+  assert.equal(await page.getByRole('button',{name:'Đã chọn lần thử',exact:true}).getAttribute('aria-pressed'),'true')
   await page.getByRole('button',{name:'Kiểm tra lại · không gửi giao dịch',exact:true}).click();await idle()
   assert.ok(recoveries>0);assert.equal(sends,0)
   await page.reload();await idle()
-  await page.getByRole('button',{name:'Chọn lần thử',exact:true}).waitFor()
+  await page.getByRole('button',{name:'Đã chọn lần thử',exact:true}).waitFor()
   assert.equal(sends,0)
+  const signaturesBeforeSwitch=signedMessages
+  activeWallet=other
   await page.evaluate(()=>window.changeLiveWallet())
-  await page.getByText('Ví hoặc mạng đã thay đổi',{exact:false}).waitFor()
+  await page.getByRole('heading',{name:'Đã đổi ví',exact:true}).waitFor()
+  await page.locator('.wallet-change-notice').getByText(other,{exact:true}).waitFor()
+  assert.equal(signedMessages,signaturesBeforeSwitch)
   assert.equal(await page.getByRole('button',{name:'Chọn lần thử',exact:true}).count(),0)
-  assert.equal(await page.getByRole('button',{name:'Cho phép sử dụng MyUSD',exact:true}).count(),0)
+  assert.equal(await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).count(),0)
   assert.equal(sends,0)
   assert.ok(documentReads>0);assert.equal(pdfDownloads,2)
   assert.deepEqual(errors,[])

@@ -12,6 +12,7 @@ from .operations_models import (
     OperationalConflict, OperationalForbidden, OperationalNotFound,
     Resolution, address, identifier, tx_hash, uuid_value, validated_snapshot,
 )
+from .payment_store import PaymentEvidenceConflict, PaymentStore
 
 
 CREATE_CANCELLED = 'create_cancelled_before_hash'
@@ -237,9 +238,15 @@ class OperationalStore:
             if identity is not None and (identity.chain_id != row['chain_id'] or identity.gateway != row['gateway_address']
                     or (row['invoice_id'] is not None and identity.invoice_id != row['invoice_id'])):
                 raise OperationalConflict('Receipt identity mismatch')
-            if row['status'] in {'Success', 'Failed', 'Rejected'}:
-                if row['status'] != resolution.status:
-                    raise OperationalConflict('Terminal attempt cannot be overwritten')
+            terminal = row['status'] in {'Success', 'Failed', 'Rejected'}
+            if terminal and row['status'] != resolution.status:
+                raise OperationalConflict('Terminal attempt cannot be overwritten')
+            if resolution.payment_proof is not None:
+                try:
+                    PaymentStore.record_proof(conn, resolution.payment_proof)
+                except PaymentEvidenceConflict as error:
+                    raise OperationalConflict('Payment evidence conflicts with stored proof') from error
+            if terminal:
                 return row
             if resolution.status == 'Success' and row['operation'] == 'create':
                 observation = resolution.invoice
@@ -259,7 +266,6 @@ class OperationalStore:
                 # draft has no matching order and remains independent.
                 from .marketplace_store import sync_verified_invoices
                 sync_verified_invoices(conn, draft_id=row['draft_id'])
-            # Attempt success is not an InvoicePaid proof. No verified-payment/Receipt writes here.
             return conn.execute('''UPDATE bpg_transaction_attempts SET status=%s,invoice_id=COALESCE(invoice_id,%s),
                 error_category=%s,updated_at=now() WHERE attempt_id=%s RETURNING *''',
                 (resolution.status, identity.invoice_id if identity else None,

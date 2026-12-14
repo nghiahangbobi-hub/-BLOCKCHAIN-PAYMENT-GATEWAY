@@ -59,7 +59,7 @@ function OrderInvoice({ route }) {
         <Notice title={snapshot ? 'Bản nháp cố định' : 'Đã cập nhật trạng thái đơn hàng'}>{snapshot ? 'Ký tạo hóa đơn chưa chuyển MyUSD. Chỉ công bố invoice sau khi xác minh đúng yêu cầu, Merchant và số tiền.' : 'Kiểm tra đơn hàng để xem hóa đơn và trạng thái mới nhất.'}</Notice>
         <details><summary>Thông tin xác minh</summary><KeyValue label="Gateway" value={order.gateway_address} /><KeyValue label="Draft ID" value={order.draft_id} /><KeyValue label="Order ID trên hợp đồng" value={snapshot?.order_id ?? order.request_id} /></details>
       </Card>
-      {unresolved && <Notice title="Có lần tạo giao dịch cần kiểm tra">Giữ nguyên đơn hàng và reservation. Dùng mục phục hồi bên dưới; không ký tạo invoice thay thế.</Notice>}
+      {unresolved && <Notice title="Có giao dịch cần kiểm tra trước khi ký">Xem giao dịch đang chờ ở mục Trạng thái giao dịch bên dưới. Đơn hàng và lượt giữ chỗ vẫn được giữ.</Notice>}
       <div className="marketplace-actions"><a className="button button--neutral" href={marketplaceLink('merchant', 'request', order.request_id)}>Quay lại</a>
         {snapshot && <Button disabled={resource.pending || !!resource.error || payment.busy || unresolved} onClick={sign}>Ký và tạo hóa đơn</Button>}
         {orderInvoiceLink(order, manifest, 'merchant') && <a className="button button--primary" href={orderInvoiceLink(order, manifest, 'merchant')}>Mở hóa đơn đã xác minh</a>}

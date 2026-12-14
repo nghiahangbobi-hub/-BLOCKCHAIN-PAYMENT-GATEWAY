@@ -55,7 +55,7 @@ try {
   await page.getByRole('button', { name: 'Ký thông điệp', exact: true }).click()
   await inspectDialog('wallet-sign')
   await page.getByRole('button', { name: 'Ký thông điệp đăng nhập', exact: true }).click()
-  await page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).click()
+  await page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).click()
   await inspectDialog('wallet-approve')
   await page.getByRole('button', { name: 'Kiểm tra lại trạng thái', exact: true }).click()
   await page.getByRole('button', { name: 'Thanh toán 29.00 MyUSD', exact: true }).click()

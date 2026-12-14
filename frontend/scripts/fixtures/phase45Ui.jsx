@@ -1,4 +1,5 @@
 import MarketplaceDetailPage from '../../src/features/marketplace/pages/MarketplaceDetailPage.jsx'
+import MarketplaceListPage from '../../src/features/marketplace/pages/MarketplaceListPage.jsx'
 // Browser-only visual fixture. Never imported by the application entry point.
 // It supplies a test context, not SIWE/payment verification or a live demo mode.
 import { useMemo } from 'react'
@@ -54,7 +55,8 @@ export default function Fixture() {
       attempt, recover: action('recover'),
       view: problem && !unpaid ? null : { state: 'consistent', invoice,
         balance: scenario === 'insufficient' ? 1000n : 20000n, allowance: scenario === 'approve' ? 0n : 12000n,
-        quote: unpaid ? { paid: '120.00', paidRaw: '12000', discount: '0.00', discountBps: 0 } : null },
+        quote: scenario === 'approve' ? { paid: '108.00', paidRaw: '10800', discount: '12.00', discountBps: 1000 }
+          : unpaid ? { paid: '120.00', paidRaw: '12000', discount: '0.00', discountBps: 0 } : null },
       readInvoiceReward: async () => scenario === 'reward-pending' ? new Promise(() => {}) : scenario === 'reward-error' ? { status: 'unavailable' } : { status: 'minted', tokenId: '7' },
       snapshot: { total_amount: '120.00', exchange_rate: '25000', items: [{ name: 'Hóa đơn thủ công', quantity: '1' }] },
       withDocumentSession: async action => action(wallet.address), readAssets: action('readAssets'), readNfts: action('readNfts'), readMerchant: action('readMerchant'),
@@ -63,6 +65,7 @@ export default function Fixture() {
     }
   }, [route.role, scenario])
   const page = route.page === 'request-detail' ? <MarketplaceDetailPage route={route} />
+    : route.page === 'orders' ? <MarketplaceListPage route={route} />
     : route.page === 'catalog' ? <CatalogPage route={route} /> : route.page === 'loyalty' ? <LoyaltyPage /> : route.page === 'account' ? <AccountPage role={route.role} />
     : route.page === 'invoices' ? <InvoiceListPage /> : route.page === 'detail' ? <InvoiceDetailPage route={route} /> : <OrderCheckoutPage route={route} />
   return <WalletSessionContext value={payment}><SiteLayout route={route}>{page}<RecoveryCard payment={payment} role={route.role} route={route} /></SiteLayout></WalletSessionContext>

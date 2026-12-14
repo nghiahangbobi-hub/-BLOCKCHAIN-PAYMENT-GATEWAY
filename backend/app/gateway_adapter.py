@@ -1,6 +1,7 @@
 """EPIC-01 manifest -> I03 read/preflight/receipt hooks. Never signs or sends."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from hexbytes import HexBytes
@@ -10,6 +11,7 @@ from web3.exceptions import TransactionNotFound
 from .gateway import HARDHAT_CHAIN_ID, PaymentConfigurationError, configured_chain_id, require_chain
 from .money import myusd_amount
 from .operations_models import Identity, InvoiceObservation, OperationalConflict, Resolution, address
+from .payment_verification import PaymentVerifier, load_history_mapping
 
 STATUSES = ('Unpaid', 'Paid', 'Withdrawn')
 
@@ -150,10 +152,11 @@ class GatewayAdapter:
                     or log.transactionHash != receipt.transactionHash or log.blockHash != receipt.blockHash
                     or log.blockNumber != receipt.blockNumber or not log.topics or log.topics[0] != HexBytes(event.topic)):
                 continue
-            matches.append(event.process_log(log)['args'])
+            matches.append(event.process_log(log))
         if len(matches) != 1:
             raise OperationalConflict('Expected exactly one matching operation event')
-        data = matches[0]
+        decoded = matches[0]
+        data = decoded.args
         if operation == 'approve':
             if (address(data['owner']) != row['wallet_address'] or address(data['spender']) != address(self.gateway.address)
                     or data['value'] != args['value']):
@@ -193,6 +196,12 @@ class GatewayAdapter:
             result = resolution('Success', observed, verified_identity)
         self._same_block(receipt_block)
         self._same_block(block)
+        if operation == 'pay':
+            history = load_history_mapping(event)
+            if history is not None:
+                verifier = PaymentVerifier(self.web3, self.gateway.address, self.chain_id, event, 'invoiceId', history)
+                result = replace(result, payment_proof=verifier.proof_from_verified_event(
+                    decoded, receipt_block, include_history=True))
         return result
 
 

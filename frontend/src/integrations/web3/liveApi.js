@@ -5,6 +5,7 @@ import { createReadIntegration } from './readIntegration.js'
 import { createTransactions, operationsClient } from './transactions.js'
 import { quoteView,walletData } from '../../features/transactions/model/transactionModel.js'
 import { readInvoiceReward } from '../../features/loyalty/model/loyalty.js'
+import { createAllowanceClient } from './allowance.js'
 
 export { manifest }
 export const networkName = manifest.environment === 'local-simulation' ? 'Hardhat Local' : 'Sepolia'
@@ -22,8 +23,8 @@ export function signOut() {
   return changeSession(() => auth('logout', {}))
 }
 
-export function readPublicInvoice(id) {
-  return createPaymentApi({ manifest, baseUrl: new URL('/api/', window.location.origin).href }).readInvoice(id)
+export function readPublicInvoice(id, options) {
+  return createPaymentApi({ manifest, baseUrl: new URL('/api/', window.location.origin).href }).readInvoice(id, options)
 }
 
 export function createLiveApi(ethereum = window.ethereum) {
@@ -58,6 +59,7 @@ export function createLiveApi(ethereum = window.ethereum) {
   }
   return {
     provider, api, wallet, session,
+    allowance: () => createAllowanceClient({ manifest, provider, session, wallet }),
     async signIn(address, current) {
       if (await wallet() !== getAddress(address)) fail('session_mismatch')
       if (!current()) return

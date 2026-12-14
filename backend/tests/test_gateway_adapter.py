@@ -25,7 +25,7 @@ BLOCK_HASH = HexBytes('0x' + '22' * 32)
 def chain(monkeypatch):
     real = Web3()
     gateway = MANIFEST['contracts']['PaymentGateway']['address']
-    block = AttributeDict({'number': 10, 'hash': BLOCK_HASH})
+    block = AttributeDict({'number': 10, 'hash': BLOCK_HASH, 'timestamp': 1760000000})
     eth = SimpleNamespace(chain_id=11155111, contract=real.eth.contract,
                           get_block=lambda _: block, get_code=lambda *a, **k: b'\x01')
     adapter = GatewayAdapter(SimpleNamespace(eth=eth), MANIFEST)
@@ -133,7 +133,9 @@ def test_missing_expected_event_never_completes_create(chain):
 
 @pytest.mark.parametrize('operation,delegated', [('approve', None), ('pay', None), ('withdraw', None),
                                                 ('pay', 4), ('withdraw', 4), ('pay', 2), ('withdraw', 2)])
-def test_other_operations_are_bound_to_input_sender_identity_and_historical_event(chain, operation, delegated):
+def test_other_operations_are_bound_to_input_sender_identity_and_historical_event(chain, operation, delegated, monkeypatch):
+    settings = json.loads((ROOT / 'backend/tests/fixtures/gateway-config.json').read_text())
+    monkeypatch.setenv('PAYMENT_EVENT_HISTORY_FIELDS', settings['PAYMENT_EVENT_HISTORY_FIELDS'])
     adapter, eth, state = chain
     merchant = WALLET if operation == 'withdraw' else '0x' + '34' * 20
     state['invoice'] = [merchant, 'order', 2900, 2 if operation == 'withdraw' else 1, WALLET, 290, 2610]
@@ -163,7 +165,16 @@ def test_other_operations_are_bound_to_input_sender_identity_and_historical_even
     eth.get_transaction = lambda _: AttributeDict(transaction)
     row = {'chain_id': 11155111, 'gateway_address': adapter.gateway.address.lower(), 'wallet_address': WALLET.lower(),
            'operation': operation, 'invoice_id': '1', 'tx_hash': HASH.to_0x_hex()}
-    assert adapter.verify_receipt(row).status == 'Success'
+    result = adapter.verify_receipt(row)
+    assert result.status == 'Success'
+    if operation == 'pay':
+        assert result.payment_proof['invoice_id'] == '1'
+        assert result.payment_proof['tx_hash'] == HASH.to_0x_hex()
+        assert result.payment_proof['block_hash'] == BLOCK_HASH.to_0x_hex()
+        assert result.payment_proof['historical_payment']['paid_amount'] == '26.10'
+        assert result.payment_proof['historical_payment']['customer'] == WALLET
+    else:
+        assert result.payment_proof is None
     if delegated:
         # A type-4 wrapper does not relax the sender, emitter, historical amount or canonical proof.
         transaction['from'] = '0x' + '56' * 20

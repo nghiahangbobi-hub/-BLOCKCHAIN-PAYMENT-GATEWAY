@@ -49,11 +49,12 @@ function Checkout({ route }) {
     const selected = confirmation
     setConfirmation(null)
     if (!selected || selected.quote !== quote || !ready) return
-    await resource.mutate(async () => {
+    const result = await resource.mutate(async () => {
       const fresh = await api.order(orderId, 'customer')
       if (fresh.status !== 'AWAITING_PAYMENT' || !orderMatchesInvoice(fresh, invoice, manifest)) throw Error('Đơn hàng đã thay đổi. Hãy tải lại trước khi ký.')
       return payment.transact(selected.operation, undefined, selected.quote.paidRaw)
     })
+    if (result) resource.reload()
   }
   const showProblem = !review && !paid && problem && !problem.price
   const reading = !invoice && payment.busy && !problem
@@ -75,7 +76,7 @@ function Checkout({ route }) {
           {invoice.status === 'Withdrawn' && <Notice tone="success" title="Người bán đã rút tiền">Thanh toán của bạn đã hoàn tất.</Notice>}
           <InvoiceReward invoice={invoice} />
           <p className="muted">NFT mới áp dụng cho lần thanh toán tiếp theo.</p>
-          {order.status !== 'PAID' && <Notice title="Đang đối soát đơn hàng">Blockchain đã ghi nhận thanh toán. Không thanh toán lại. Đọc lại trạng thái để cập nhật đơn hàng.</Notice>}
+          {order.status !== 'PAID' && <Notice title="Đang đối soát đơn hàng">Blockchain đã ghi nhận thanh toán. Trang sẽ tự kiểm tra lại. Không thanh toán thêm.</Notice>}
           <div className="marketplace-actions"><a className="button button--primary" href="#/customer/orders">Đơn hàng của tôi</a><a className="button button--neutral" href="#/customer/catalog">Khám phá tài khoản</a><a className="button button--subtle" href="#/customer/nft">NFT & VIP</a></div>
         </Card> : reading ? null : !view || (!ready && !resource.error) ?
           <StatusPanel label="Thanh toán" tone="warning" title="Chưa đối chiếu được hóa đơn"
@@ -83,18 +84,21 @@ function Checkout({ route }) {
             Kiểm tra đơn hàng và ví thanh toán, sau đó đọc lại trạng thái. Không gửi lại giao dịch.
           </StatusPanel>
           : <div className="marketplace-columns"><div className="stack"><Card className="stack"><SnapshotProduct snapshot={order.product_snapshot} /><KeyValue label="Mã đơn hàng" value={<Identifier value={order.order_id} />} /><KeyValue label="Mã hóa đơn" value={order.invoice_id} /><KeyValue label="Mạng" value={networkName} /></Card>
-          <Card className="stack"><h2>Ví thanh toán</h2><KeyValue label="Ví đã xác thực" value={<Identifier value={payment.wallet.address} />} /><KeyValue label="Số dư MyUSD" value={view?.balance !== undefined ? `${rawToMyusd(view.balance)} MyUSD` : null} /><KeyValue label="Số dư ETH" value={payment.wallet?.ethWei ? `${formatEther(payment.wallet.ethWei)} ETH` : null} /><KeyValue label="Đã cho phép sử dụng" value={view?.allowance !== undefined ? `${rawToMyusd(view.allowance)} MyUSD` : null} /></Card></div>
+          <Card className="stack"><h2>Ví thanh toán</h2><KeyValue label="Ví đã xác thực" value={<Identifier value={payment.wallet.address} />} /><KeyValue label="Số dư MyUSD" value={view?.balance !== undefined ? `${rawToMyusd(view.balance)} MyUSD` : null} /><KeyValue label="Số dư ETH" value={payment.wallet?.ethWei ? `${formatEther(payment.wallet.ethWei)} ETH` : null} /><KeyValue label="Hạn mức MyUSD còn lại" value={view?.allowance !== undefined ? `${rawToMyusd(view.allowance)} MyUSD` : null} /></Card></div>
           <Card className="stack"><h2>Thông tin thanh toán</h2><KeyValue label="Giá gốc" value={`${order.price_snapshot} MyUSD`} /><KeyValue label={`VIP ${vipTier(quote?.discountBps)} · ${quote ? quote.discountBps / 100 : '—'}%`} value={quote ? `${quote.discount} MyUSD` : null} /><p className="muted">Thực trả</p><p className="amount">{quote?.paid ?? '—'} MyUSD</p>
             {problem?.price && <StatusPanel inline label="Giá mới" title={problem.title} tone="warning">{problem.body}</StatusPanel>}
-            {ready && state.canApprove && <Button disabled={resource.pending} onClick={() => setConfirmation({ operation: 'approve', quote })}>Cho phép sử dụng MyUSD</Button>}
-            {ready && state.canPay && <><Notice tone="success" title="Đã cấp đủ quyền sử dụng MyUSD" />
+            {payment.allowancePending && <Notice title="Hạn mức MyUSD đang chờ xác nhận"><a href="#/customer/account">Kiểm tra trong Tài khoản của tôi</a></Notice>}
+            {ready && state.canApprove && <Button disabled={resource.pending} onClick={() => setConfirmation({ operation: 'approve', quote })}>Cấp quyền {quote.paid} MyUSD</Button>}
+            {ready && state.canPay && <><Notice tone="success" title="Hạn mức hiện tại đã đủ" />
               <Button disabled={resource.pending} onClick={() => setConfirmation({ operation: 'pay', quote })}>Thanh toán {quote.paid} MyUSD</Button></>}
-            <p className="muted">Phí mạng trả bằng ETH. Cấp quyền và thanh toán được xác nhận riêng.</p>
+            <p className="muted">Cấp quyền đặt hạn mức cho hợp đồng. MyUSD chỉ bị trừ khi bạn thanh toán. Phí mạng trả bằng ETH.</p>
           </Card></div>}
       {paid && !review && order.status === 'PAID' && <InvoiceDocuments compact key={`${payment.wallet.address}:${order.invoice_id}`} invoice={{ invoice_id: order.invoice_id, gateway_address: order.gateway_address }} readPrivate={payment.withDocumentSession} />}
     </>}</ResourceState>
-    {confirmation && confirmation.quote === quote && ready && !state.blocked && <Modal className="marketplace-modal" title={confirmation.operation === 'approve' ? 'Xác nhận cho phép MyUSD' : 'Xác nhận thanh toán'} onClose={() => setConfirmation(null)}>
-      <KeyValue label="Hợp đồng thanh toán" value={order.gateway_address} /><p className="amount">{quote.paid} MyUSD</p><p className="muted">Kiểm tra số tiền và phí mạng trong MetaMask. Giá thay đổi cần xác nhận lại.</p><Button onClick={sign}>Xác nhận trong MetaMask</Button>
+    {confirmation && confirmation.quote === quote && ready && !state.blocked && <Modal className="marketplace-modal" title={confirmation.operation === 'approve' ? 'Xác nhận cấp quyền MyUSD' : 'Xác nhận thanh toán'} onClose={() => setConfirmation(null)}>
+      <KeyValue label="Hợp đồng thanh toán" value={order.gateway_address} /><p className="amount">{quote.paid} MyUSD</p>
+      {confirmation.operation === 'approve' && <p>Giao dịch này đặt hạn mức sử dụng MyUSD cho hợp đồng. Bạn xác nhận thanh toán ở bước tiếp theo.</p>}
+      <p className="muted">Kiểm tra số tiền và phí mạng trong MetaMask. Giá thay đổi cần xác nhận lại.</p><Button onClick={sign}>Xác nhận trong MetaMask</Button>
     </Modal>}
   </>
 }

@@ -206,7 +206,7 @@ node scripts/check-catalog-ui.mjs
 ```
 
 Script này mặc định dùng phiên thật `http://127.0.0.1:5175/`; có thể đặt
-`CATALOG_UI_URL` và `PLAYWRIGHT_MODULE`. Nó kiểm tra 2 game, 12 TFT, 6 GTA6,
+`CATALOG_UI_URL` và `PLAYWRIGHT_MODULE`. Script đối chiếu số acc TFT và GTA 6 với API hiện tại,
 desktop/mobile, ảnh và link chi tiết sau refresh. Kịch bản rỗng/503 chỉ được chặn
 trong browser test để kiểm tra UI/thử lại; không sửa Supabase. Script không ký ví,
 không tạo invoice/giao dịch. Kết quả/ảnh nằm ngoài Git tại

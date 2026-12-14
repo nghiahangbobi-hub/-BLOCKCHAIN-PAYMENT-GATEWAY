@@ -22,7 +22,7 @@ export default function InvoiceDetailPage({ route }) {
   const isOwner = invoice && payment.wallet?.address.toLowerCase() === invoice.merchant.toLowerCase()
   const created = payment.createdInvoice?.invoiceId === invoice?.id && payment.createdInvoice?.wallet?.toLowerCase() === payment.wallet?.address.toLowerCase()
   const canUpload = isOwner && (created || payment.invoices.some(row => row.index.invoice_id === invoice.id))
-  const vnd = payment.snapshot ? referenceVnd(payment.snapshot.total_amount, payment.snapshot.exchange_rate) : null
+  const originalVnd = payment.snapshot ? referenceVnd(payment.snapshot.total_amount, payment.snapshot.exchange_rate) : null
   return <div className="marketplace merchant-invoice-detail">
     <Heading title={invoice ? `Hóa đơn #${invoice.id}` : 'Chi tiết hóa đơn'} subtitle="Thông tin đơn hàng và khoản thực thu đã đối chiếu trên blockchain.">{invoice && <Status value={invoice.status} />}</Heading>
     <a className="button button--neutral marketplace-back" href="#/merchant/invoices">Về danh sách</a>
@@ -36,7 +36,7 @@ export default function InvoiceDetailPage({ route }) {
         <KeyValue label="Giảm giá khi thanh toán" value={invoice.discount === null ? 'Chưa có thanh toán' : `${invoice.discount} MyUSD`} />
         <KeyValue label="Thực thu" value={invoice.actualPaid === null ? 'Chưa có thanh toán' : `${invoice.actualPaid} MyUSD`} />
         <div className="invoice-withdrawable"><p className="muted">Có thể rút</p><p className="amount">{invoice.status === 'Paid' ? invoice.actualPaid : '0.00'} MyUSD</p></div>
-        {vnd && <p className="muted">{vnd} VND · tham khảo theo hóa đơn</p>}
+        {originalVnd && <KeyValue label="Giá gốc quy đổi (tham khảo)" value={`${originalVnd} VND`} />}
         {invoice.status === 'Unpaid' && <><a className="button button--primary" href={invoiceLink(manifest, invoice.id)}>Mở trang thanh toán</a><Button variant="neutral" onClick={async () => {
           try { await navigator.clipboard.writeText(new URL(invoiceLink(manifest, invoice.id), window.location.href).href); setCopied('Đã sao chép liên kết thanh toán.') }
           catch { setCopied('Không sao chép được. Bạn có thể mở liên kết thanh toán phía trên.') }

@@ -1,9 +1,9 @@
 import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { useCallback } from 'react'
 import { createMarketplaceApi } from '../../../integrations/api/marketplaceApi.js'
-import { manifest } from '../../../integrations/web3/liveApi.js'
+import { manifest, readPublicInvoice } from '../../../integrations/web3/liveApi.js'
 import { Button, Card, Heading, KeyValue, Notice } from '../../../shared/ui/index.jsx'
-import { createFromOrderLink, marketplaceLink, orderInvoiceLink, ownedRows } from '../model/marketplace.js'
+import { createFromOrderLink, marketplaceLink, observeOrderPayment, orderInvoiceLink, ownedRows } from '../model/marketplace.js'
 import { useMarketplace } from '../model/useMarketplace.js'
 import { MarketplaceStatus, OrderTimeline, RequestFacts, ResourceState, SnapshotProduct, WalletAccess } from '../components/MarketplaceViews.jsx'
 import { InvoiceDocuments } from '../../documents/components/DocumentViews.jsx'
@@ -18,10 +18,10 @@ function Detail({ route }) {
   const role = route.role, merchant = role === 'merchant', isRequest = route.page === 'request-detail'
   const id = new URLSearchParams(route.hash.split('?')[1]).get('id') ?? ''
   const read = useCallback(async (address, signal) => {
-    if (!isRequest) return { order: ownedRows([await api.order(id, role, { signal })], address, role)[0] }
-    const request = ownedRows([await api.request(id, { signal })], address, role)[0]
-    const order = request.order_id ? ownedRows([await api.order(request.order_id, role, { signal })], address, role)[0] : null
-    return { request, order }
+    const request = isRequest ? ownedRows([await api.request(id, { signal })], address, role)[0] : null
+    const orderId = isRequest ? request.order_id : id
+    const order = orderId ? ownedRows([await api.order(orderId, role, { signal })], address, role)[0] : null
+    return { request, order: await observeOrderPayment(order, manifest, readPublicInvoice, signal) }
   }, [id, role, isRequest])
   const resource = useMarketplace(route.key, read)
   const { request, order } = resource.data ?? {}
@@ -46,15 +46,16 @@ function Detail({ route }) {
           actions={<a className="button button--primary" href="#/customer/catalog">Xem tài khoản khác</a>}>
           Yêu cầu này đã kết thúc. Bạn không cần thanh toán.
         </StatusPanel>}
-        {order && !closed && <OrderTimeline status={order.status} />}
+        {order && !closed && <OrderTimeline status={order.paymentStatus ?? order.status} />}
         <div className="marketplace-columns">
           <Card className="stack">{requestFacts ? <><h2>Thông tin {merchant ? 'Khách hàng' : 'yêu cầu'}</h2><RequestFacts request={request} merchant={merchant} /></>
             : <><SnapshotProduct snapshot={order.product_snapshot} /><KeyValue label="Mã yêu cầu mua" value={order.request_id} /><KeyValue label="Ví người bán" value={order.merchant_wallet} /></>}</Card>
           <Card className="stack">{requestFacts && <SnapshotProduct snapshot={request.product_snapshot} />}
             <h2>{order ? 'Thông tin thanh toán' : 'Thông tin tài khoản'}</h2><KeyValue label="Giá gốc" value={`${(order ?? request).price_snapshot} MyUSD`} /><KeyValue label="Số lượng" value="1" />
-            {order ? <><KeyValue label="Mã đơn hàng" value={order.order_id} /><KeyValue label="Mã hóa đơn" value={order.invoice_id} /><MarketplaceStatus status={order.status} />
+            {order ? <><KeyValue label="Mã đơn hàng" value={order.order_id} /><KeyValue label="Mã hóa đơn" value={order.invoice_id} /><MarketplaceStatus status={order.paymentStatus ?? order.status} />
               {order.status === 'AWAITING_INVOICE' && <Notice title="Đang chuẩn bị hóa đơn">Chưa thể thanh toán. Người bán cần ký tạo hóa đơn và đợi xác minh.</Notice>}
-              {invoiceLink && <a className="button button--primary" href={invoiceLink}>{merchant ? 'Mở hóa đơn đã xác minh' : order.status === 'AWAITING_PAYMENT' ? 'Tiến hành thanh toán' : 'Xem kết quả thanh toán'}</a>}
+              {invoiceLink && <a className="button button--primary" href={invoiceLink}>{merchant ? 'Mở hóa đơn đã xác minh' : order.paymentStatus ? 'Kiểm tra hóa đơn' : order.status === 'AWAITING_PAYMENT' ? 'Tiến hành thanh toán' : 'Xem kết quả thanh toán'}</a>}
+              {order.paymentStatus === 'RECONCILING_PAYMENT' && <Notice title="Đang đối soát thanh toán">Blockchain đã ghi nhận thanh toán. Trang sẽ tự kiểm tra lại. Không thanh toán thêm.</Notice>}
               {merchant && order.status === 'AWAITING_INVOICE' && <a className="button button--primary" href={createFromOrderLink(order.order_id)}>Kiểm tra và tạo hóa đơn</a>}
               {order.status === 'PAYMENT_REVIEW' && <StatusPanel inline tone="warning" label="Đối soát" title="Cần kiểm tra thanh toán">
                 Người bán cần đối chiếu giao dịch. Tài khoản vẫn được giữ chỗ. Không thanh toán lại.

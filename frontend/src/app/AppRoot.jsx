@@ -18,10 +18,14 @@ import OrderInvoicePage from '../features/marketplace/pages/OrderInvoicePage.jsx
 import OrderCheckoutPage from '../features/marketplace/pages/OrderCheckoutPage.jsx'
 import MerchantDashboardPage from '../features/marketplace/pages/MerchantDashboardPage.jsx'
 import { Card, Heading } from '../shared/ui/index.jsx'
+import { useVisibleRefresh } from '../shared/lib/useVisibleRefresh.js'
 
 export default function AppRoot() {
   const route = useRoute()
   const payment = usePayment()
+  useVisibleRefresh(payment.refreshInvoice, !!route.invoiceId && ['checkout', 'detail'].includes(route.page))
+  useVisibleRefresh(payment.readMerchant, route.page === 'invoices' && payment.authenticated, 20000)
+  useVisibleRefresh(payment.checkAllowance, payment.authenticated && !!payment.allowancePending)
   useEffect(() => {
     document.title = `${route.title} · GameVault${route.role === 'merchant' ? ' Người bán' : ''}`
     if (window.location.hash !== route.hash) {

@@ -39,24 +39,27 @@ export default function CheckoutPage({ route }) {
 
     </Card>{!paid && payment.wallet && <Card className="stack"><h2>Tài khoản thanh toán</h2><KeyValue label="Ví" value={payment.wallet?.address} /><KeyValue label="Xác thực" value={payment.authenticated ? 'Đã xác thực' : 'Chưa xác thực'} />
       <KeyValue label="NFT sở hữu" value={view?.nftCount} /><KeyValue label="Số dư MyUSD" value={view?.balance !== undefined ? rawToMyusd(view.balance) : null} />
-      <details><summary>Quyền sử dụng MyUSD</summary><KeyValue label="Đã cho phép sử dụng" value={view?.allowance !== undefined ? rawToMyusd(view.allowance) : null} /></details>
+      <KeyValue label="Hạn mức MyUSD còn lại" value={view?.allowance !== undefined ? `${rawToMyusd(view.allowance)} MyUSD` : null} />
     </Card>}</div>
     <AmountSummary showNetworkFee={!paid} title={paid ? 'Số tiền đã thanh toán' : 'Thông tin thanh toán'} amount={paid ? invoice.paidAmount : quote?.paid ?? invoice?.originalAmount}>
       <KeyValue label="Giá gốc" value={invoice ? `${invoice.originalAmount} MyUSD` : null} /><KeyValue label={paid ? 'Giảm giá khi thanh toán' : 'Ưu đãi hiện tại'} value={paid ? (invoice.discountAmount != null ? `${invoice.discountAmount} MyUSD` : null) : quote ? `${quote.discount} MyUSD · ${quote.discountBps / 100}%` : null} />
       {!paid && <>
         {!payment.wallet && <p>Kết nối MetaMask ở đầu trang để kiểm tra ưu đãi và thanh toán.</p>}
         {payment.wallet && !payment.authenticated && <a href="#/customer/account">Xác thực tài khoản để tiếp tục</a>}
-        {state.canApprove && <Button onClick={() => setConfirmation({ operation: 'approve', quote, wallet: payment.wallet.address })}>Cho phép sử dụng MyUSD</Button>}
+        {payment.allowancePending && <Notice title="Hạn mức MyUSD đang chờ xác nhận"><a href="#/customer/account">Kiểm tra trong Tài khoản của tôi</a></Notice>}
+        {state.canApprove && <Button onClick={() => setConfirmation({ operation: 'approve', quote, wallet: payment.wallet.address })}>Cấp quyền {quote.paid} MyUSD</Button>}
+        {state.canPay && <Notice tone="success" title="Hạn mức hiện tại đã đủ" />}
         {state.canPay && <Button onClick={() => setConfirmation({ operation: 'pay', quote, wallet: payment.wallet.address })}>Thanh toán {quote?.paid ?? '—'} MyUSD</Button>}
-        <p className="muted">Sau khi cấp quyền, kiểm tra lại số tiền trước khi thanh toán. Giá thay đổi cần được xác nhận lại.</p>
+        {quote && <p className="muted">Cấp quyền đặt hạn mức cho hợp đồng. MyUSD chỉ bị trừ khi bạn thanh toán.</p>}
       </>}
       {paid && <Notice tone="success" title={invoice.status === 'Withdrawn' ? 'Người bán đã rút tiền' : 'Đã thanh toán'}>Hóa đơn này không thể thanh toán thêm.</Notice>}
     </AmountSummary></div>
     {paid && <Card className="stack"><h2>Biên nhận thanh toán</h2>{payment.authenticated
       ? <InvoiceDocuments key={`${payment.wallet.address}:${invoice.invoiceId}`} invoice={{ invoice_id: invoice.invoiceId, gateway_address: manifest.contracts.PaymentGateway.address }} readPrivate={payment.withDocumentSession} />
       : <><p>Đăng nhập bằng ví đã thanh toán để xem biên nhận.</p><a href="#/customer/account">Mở tài khoản ví</a></>}</Card>}
-    {confirmation && confirmation.quote === quote && payment.authenticated && confirmation.wallet === payment.wallet?.address && !state.blocked && <Modal title={confirmation.operation === 'approve' ? 'Xác nhận cho phép MyUSD' : 'Xác nhận thanh toán'} onClose={() => setConfirmation(null)}>
+    {confirmation && confirmation.quote === quote && payment.authenticated && confirmation.wallet === payment.wallet?.address && !state.blocked && <Modal title={confirmation.operation === 'approve' ? 'Xác nhận cấp quyền MyUSD' : 'Xác nhận thanh toán'} onClose={() => setConfirmation(null)}>
       <KeyValue label="Ví" value={payment.wallet.address} /><KeyValue label="Hợp đồng thanh toán" value={manifest.contracts.PaymentGateway.address} /><p className="amount">{quote.paid} MyUSD</p><p>Kiểm tra số tiền và phí mạng trước khi ký trong MetaMask.</p>
+      {confirmation.operation === 'approve' && <p>Giao dịch này đặt hạn mức sử dụng MyUSD cho hợp đồng. Bạn xác nhận thanh toán ở bước tiếp theo.</p>}
       <Button onClick={() => { const { operation } = confirmation; setConfirmation(null); void payment.transact(operation, undefined, quote.paidRaw) }}>Xác nhận trong MetaMask</Button><Button variant="neutral" onClick={() => setConfirmation(null)}>Quay lại</Button>
     </Modal>}
   </>

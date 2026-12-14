@@ -170,6 +170,40 @@ def test_payment_projection_replays_without_double_transition(marketplace, opera
     assert again['status'] == expected and again['reservation_status'] == reservation
 
 
+@pytest.mark.parametrize('payer,previously_resolved,status,reservation', [
+    (U, False, 'PAID', 'CONSUMED'),
+    (U, True, 'PAID', 'CONSUMED'),
+    (G, False, 'PAYMENT_REVIEW', 'ACTIVE'),
+])
+def test_reconcile_stores_payment_proof_before_listener(
+    marketplace, operational_db, payer, previously_resolved, status, reservation,
+):
+    order = approve(marketplace, request(marketplace))['order']
+    attempt, result = resolve(operational_db, order)
+    operational_db.resolve_attempt(Principal(M, C), attempt['attempt_id'], result)
+    actor = Principal(payer, C)
+    pay = operational_db.begin_attempt(actor, G, uuid4(), 'pay', invoice_id='1')
+    proof = payment_proof(payer)
+    operational_db.attach_hash(actor, pay['attempt_id'], proof['tx_hash'])
+    observation = InvoiceObservation(Identity(C, G, '1'), M, str(order['request_id']), 2900, 'Paid', 11)
+    receipt = Resolution(observation.identity, payer, 'pay', proof['tx_hash'], 'Success', observation)
+    if previously_resolved:
+        operational_db.resolve_attempt(actor, pay['attempt_id'], receipt)
+        assert marketplace.get_order(order['order_id'], wallet=U)['status'] == 'AWAITING_PAYMENT'
+
+    result = operational_db.resolve_attempt(actor, pay['attempt_id'], replace(receipt, payment_proof=proof))
+    assert result['status'] == 'Success'
+    updated = marketplace.get_order(order['order_id'], wallet=U)
+    assert updated['status'] == status and updated['reservation_status'] == reservation
+    assert updated['historical_payment']['paid_amount'] == '29.00'
+
+    payments = PaymentStore(operational_db.database_url)
+    assert payments.checkpoint(C, G) is None
+    checkpoint = payments.checkpoint(C, G, from_block=11)
+    assert payments.commit_range(checkpoint, 11, proof['block_hash'], [proof]) == []
+    assert marketplace.get_order(order['order_id'], wallet=U)['updated_at'] == updated['updated_at']
+
+
 def test_proof_before_invoice_mapping_is_recovered_atomically(marketplace, operational_db):
     order = approve(marketplace, request(marketplace))['order']
     payments = PaymentStore(operational_db.database_url)

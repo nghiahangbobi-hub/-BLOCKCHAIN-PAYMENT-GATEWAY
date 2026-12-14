@@ -2,6 +2,7 @@ import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { marketplaceMessage } from '../../../integrations/api/marketplaceApi.js'
 import { useEffect, useState } from 'react'
 import { usePayment } from '../../../app/providers/usePayment.js'
+import WalletChangeNotice from '../../../app/layouts/WalletChangeNotice.jsx'
 import { Button, Card, KeyValue, Modal } from '../../../shared/ui/index.jsx'
 import CatalogImage from '../../catalog/components/CatalogImage.jsx'
 import { createCatalogApi } from '../../../integrations/api/catalogApi.js'
@@ -16,6 +17,7 @@ export function SignInDialog({ onClose }) {
         : <Button disabled={payment.busy} onClick={payment.connect}>Kết nối MetaMask</Button>}</div>
     <div className="marketplace-auth-step"><strong>2. Ký xác thực chủ ví (SIWE)</strong><p className="muted">Chỉ ký khi ví và mạng đúng với tài khoản bạn muốn sử dụng.</p></div>
     <p className="muted">Không mất phí gas, không cấp quyền token và không chuyển tiền khi ký đăng nhập.</p>
+    <WalletChangeNotice change={payment.walletChange} address={payment.wallet?.address} />
     {payment.message && ['wallet', 'session'].includes(payment.issue?.activity) &&
       <StatusPanel inline label="Xác thực" tone="warning" title="Chưa đăng nhập được">{payment.message}</StatusPanel>}
     <div className="marketplace-actions"><Button variant="neutral" onClick={onClose}>Để sau</Button>
@@ -62,8 +64,10 @@ export function SnapshotProduct({ snapshot, artwork, children }) {
     <div className="stack"><h2>{snapshot?.name}</h2><p className="muted">{code} · {snapshot?.game_name ?? game}</p>{children}</div></div>
 }
 export function OrderTimeline({ status }) {
-  const current = status === 'AWAITING_INVOICE' ? 1 : status === 'AWAITING_PAYMENT' ? 2 : status === 'PAID' ? 4 : status === 'PAYMENT_REVIEW' ? 3 : -1
-  return <ol className="marketplace-timeline" aria-label="Tiến độ đơn hàng">{['Đặt mua', 'Người bán duyệt', 'Chờ thanh toán', status === 'PAYMENT_REVIEW' ? 'Đối soát thanh toán' : 'Đã thanh toán'].map((label, index) =>
+  const reconciling = ['PAYMENT_REVIEW', 'RECONCILING_PAYMENT'].includes(status)
+  const current = status === 'AWAITING_INVOICE' ? 1 : ['AWAITING_PAYMENT', 'CHECKING_INVOICE'].includes(status) ? 2 : status === 'PAID' ? 4 : reconciling ? 3 : -1
+  const paymentLabel = status === 'CHECKING_INVOICE' ? 'Kiểm tra hóa đơn' : 'Chờ thanh toán'
+  return <ol className="marketplace-timeline" aria-label="Tiến độ đơn hàng">{['Đặt mua', 'Người bán duyệt', paymentLabel, reconciling ? 'Đối soát thanh toán' : 'Đã thanh toán'].map((label, index) =>
     <li key={label} className={index < current ? 'is-complete' : index === current ? 'is-current' : ''} aria-current={index === current ? 'step' : undefined}>
       <span aria-hidden="true">{index < current ? '✓' : index + 1}</span><strong>{label}</strong></li>)}</ol>
 }

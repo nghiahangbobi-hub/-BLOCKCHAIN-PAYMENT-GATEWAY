@@ -33,7 +33,10 @@ try {
     server: { host: '127.0.0.1', port: 15178, strictPort: true, proxy: {} }, logLevel: 'error' })
   await server.listen()
   browser = await chromium.launch({ channel: 'msedge', headless: true })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1040 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1040 } })
+  await context.route(/^https:\/\/(gateway\.pinata\.cloud|ipfs\.io)\/ipfs\//, route =>
+    route.fulfill({ contentType: 'image/png', path: resolve(root, 'public/catalog/tft-royal-pengu.png') }))
+  const page = await context.newPage()
   page.setDefaultTimeout(7000)
   let catalogRetry = false
   page.on('pageerror', error => errors.push(error.message))
@@ -41,15 +44,26 @@ try {
     if (message.type() !== 'error') return
     const expected = message.location().url.startsWith('http://127.0.0.1:15178/api/') &&
       /^Failed to load resource: the server responded with a status of (403|404|503) /.test(message.text())
-    if (!expected) errors.push(message.text())
+    if (!expected) errors.push(`${message.text()} (${message.location().url})`)
   })
   page.on('response', response => { if (response.status() >= 400 && !new URL(response.url()).pathname.startsWith('/api/')) console.error('UI resource', response.status(), new URL(response.url()).pathname) })
-  await page.route('**/api/**', async route => {
+  let chainPaid = false, orderProjected = false, receiptIssued = false, receiptRetries = 0
+  const syncOrder = () => orderProjected ? order : { ...order, status: 'AWAITING_PAYMENT', actual_payer: null, verified_tx_hash: null }
+  await context.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
     if (!path.startsWith('/api/')) return route.continue()
-    if (request.method() !== 'GET') writes.push({ method: request.method(), path })
-    const scenario = new URL(page.url()).searchParams.get('scenario')
+    const scenario = new URL(request.frame().page().url()).searchParams.get('scenario')
+    if (request.method() !== 'GET' && !(request.method() === 'PUT' && scenario === 'receipt-retry'
+      && path === `/api/documents/receipts/${manifest.contracts.PaymentGateway.address}/7`)) writes.push({ method: request.method(), path })
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+    if (scenario === 'order-sync') {
+      if (path === '/api/purchase-requests/mine') return reply({ items: [] })
+      if (path === '/api/orders/mine') return reply({ items: [syncOrder()] })
+      if (path === '/api/merchant/orders/' + uuid(2)) return reply(syncOrder())
+      if (path === '/api/invoices') return reply({ chain_id: manifest.chainId, gateway_address: manifest.contracts.PaymentGateway.address,
+        invoice_id: '7', merchant, order_id: uuid(1), amount_base_units: '12000', amount: '120.00', decimals: 2,
+        status: chainPaid ? 'paid' : 'unpaid' })
+    }
     if (path === '/api/purchase-requests/' + uuid(1)) {
       if (scenario === 'denied') return reply({ detail: 'private' }, 403)
       if (scenario === 'missing') return reply({ detail: 'private' }, 404)
@@ -58,6 +72,13 @@ try {
     if (path.startsWith('/api/documents/receipts/')) {
       if (scenario === 'receipt-unavailable') return reply({}, 503)
       if (scenario === 'receipt-denied') return reply({}, 403)
+      if (scenario === 'receipt-retry') {
+        if (request.method() === 'PUT') { receiptIssued = true; receiptRetries++ }
+        if (!receiptIssued) return reply({}, 404)
+        if (path.endsWith('/pdf')) return route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4\n% fixture\n%%EOF' })
+        return reply({ chain_id: manifest.chainId, gateway_address: order.gateway_address, invoice_id: order.invoice_id,
+          receipt_id: uuid(10), cid: 'fixture-receipt' })
+      }
     }
     if (path === '/api/catalog/games') return reply({ items: [{ code: 'tft', name: 'TFT', description: null, cover_image_url: null }] })
     if (path === '/api/catalog/products') {
@@ -81,6 +102,26 @@ try {
   const identity = new URLSearchParams({ invoice: '7', chain: String(manifest.chainId), gateway: manifest.contracts.PaymentGateway.address })
   const goto = async (path, scenario = 'standard') => { await page.goto(`${base}?scenario=${scenario}#${path}`); try { await page.locator('h1').waitFor({ timeout: 10000 }); await page.evaluate(() => { window.__reviewActions = [] }) } catch (error) { console.error((await page.content()).slice(0, 2000)); throw error } }
   const pass = name => checks.push(name)
+  await goto('/customer/orders', 'order-sync')
+  const merchantTab = await context.newPage()
+  merchantTab.on('pageerror', error => errors.push(error.message))
+  await merchantTab.goto(`${base}?scenario=order-sync#/merchant/orders`)
+  await page.getByRole('link', { name: 'Thanh toán', exact: true }).waitFor()
+  await merchantTab.locator('.marketplace-order-card').getByText('Chờ thanh toán', { exact: true }).waitFor()
+  chainPaid = true
+  for (const actor of [page, merchantTab]) {
+    await actor.bringToFront()
+    await actor.getByText('Đang đối soát thanh toán', { exact: true }).waitFor({ timeout: 16000 })
+  }
+  assert.equal(await page.getByRole('link', { name: 'Thanh toán', exact: true }).count(), 0)
+  orderProjected = true
+  for (const actor of [page, merchantTab]) {
+    await actor.bringToFront()
+    await actor.locator('.marketplace-order-card').getByText('Đã thanh toán', { exact: true }).waitFor({ timeout: 16000 })
+  }
+  assert.deepEqual(writes, [])
+  await merchantTab.close()
+  pass('Customer and Merchant read current order status without reloading or sending a transaction')
   mkdirSync(output, { recursive: true })
   for (const [scenario, label, value] of [['standard', 'Silver', 0], ['silver', 'Gold', 66], ['gold', 'Diamond', 80], ['diamond', 'Diamond', 100]]) {
     await goto('/customer/nft', scenario)
@@ -120,7 +161,7 @@ try {
     await page.getByRole('heading', { name: scenario === 'review' ? 'Cần kiểm tra thanh toán' : 'Thanh toán thành công', exact: true }).waitFor()
     if (scenario !== 'review') await page.getByText(scenario === 'standard' ? 'Đã nhận 1 NFT · #7' : scenario === 'reward-pending' ? 'Đang đọc kết quả NFT thưởng…' : 'Chưa xác minh được NFT thưởng. Đọc lại trạng thái; không thanh toán lại.', { exact: true }).waitFor()
     else assert.equal(await page.getByText('Đã nhận 1 NFT · #7', { exact: true }).count(), 0)
-    assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0)
     pass(`C08 ${scenario}: payment outcome, per-invoice NFT evidence, no second payment action`)
   }
   for (const [scenario, text] of Object.entries({
@@ -161,9 +202,24 @@ try {
     await page.getByRole('heading', { name: title, exact: true }).waitFor()
     await page.getByRole('heading', { name: 'Thanh toán thành công', exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Thử tạo lại biên lai' }).count(), scenario === 'receipt-denied' ? 0 : 1)
-    assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Xem biên lai PDF', exact: true }).isDisabled(), true)
+    assert.equal(await page.getByRole('button', { name: 'Tải biên lai PDF', exact: true }).isDisabled(), true)
+    assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0)
     pass(`Document ${scenario} retains payment and permissions`)
   }
+  await goto(checkout, 'receipt-retry')
+  await page.getByRole('heading', { name: 'Biên lai chưa sẵn sàng', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Thử tạo lại biên lai', exact: true }).click()
+  await page.getByRole('heading', { name: 'Biên lai đã sẵn sàng', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Xem biên lai PDF', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Biên lai hóa đơn #7', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Đóng PDF', exact: true }).click()
+  const receiptDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Tải biên lai PDF', exact: true }).click()
+  assert.equal((await receiptDownload).suggestedFilename(), 'receipt-7.pdf')
+  assert.equal(receiptRetries, 1)
+  assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
+  pass('PDF actions unlock only after canonical receipt metadata; retry sends one document request and no payment')
   for (const [scenario, title] of Object.entries({
     invoice_not_found: 'Không tìm thấy hóa đơn', rpc_timeout: 'Chưa đọc được blockchain',
     pending: 'Đang chờ xác minh giao dịch', unknown: 'Chưa xác định được kết quả',
@@ -174,7 +230,7 @@ try {
     await page.getByRole('heading', { name: title, exact: true }).waitFor()
     await page.getByRole('heading', { name: 'Kiểm tra và thanh toán', exact: true }).or(page.getByRole('heading', { name: 'Thanh toán hóa đơn', exact: true })).waitFor()
     await page.getByText('Đang tải yêu cầu và đơn hàng…').waitFor({ state: 'hidden' })
-    if (scenario !== 'quote_changed') assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0, scenario)
+    if (scenario !== 'quote_changed') assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0, scenario)
     if (scenario === 'invoice_not_found') {
       assert.equal(await page.locator('.checkout-pengu, .progress-compact').count(), 0)
       assert.equal(await page.getByRole('alert').count(), 1)
@@ -192,11 +248,12 @@ try {
       await goto(checkout, scenario)
       if (scenario === 'insufficient') {
         await page.getByRole('heading', { name: 'Số dư MyUSD chưa đủ' }).waitFor()
-        assert.equal(await page.getByRole('button', { name: /^Thanh toán |Cho phép sử dụng MyUSD/ }).count(), 0)
+        assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0)
         await page.getByText('10.00 MyUSD', { exact: true }).waitFor()
       } else {
         const approving = scenario === 'approve'
-        await page.getByRole('button', { name: approving ? 'Cho phép sử dụng MyUSD' : 'Thanh toán 120.00 MyUSD', exact: true }).waitFor()
+        await page.getByRole('button', { name: approving ? 'Cấp quyền 108.00 MyUSD' : 'Thanh toán 120.00 MyUSD', exact: true }).waitFor()
+        await page.getByText('Hạn mức MyUSD còn lại', { exact: true }).waitFor()
         const step = page.locator('.progress-compact [aria-current="step"]')
         assert.match(await step.innerText(), approving ? /Cấp quyền/ : /Thanh toán/)
         await page.waitForFunction(() => [...document.querySelectorAll('.checkout-pengu img')].every(img => img.naturalWidth > 0))
@@ -228,6 +285,7 @@ try {
     pass(`Six affected pages fit ${width}px without horizontal overflow`)
   }
   await goto(`/merchant/detail?${identity}`); await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor()
+  assert.match(await page.locator('.invoice-financial').innerText(), /Giá gốc quy đổi \(tham khảo\)\s+3000000 VND/)
   await page.getByRole('button', { name: 'Rút tiền', exact: true }).click(); await modal.waitFor()
   const small = await modal.boundingBox(); assert.ok(small.x >= 0 && small.x + small.width <= 320 && small.y >= 0 && small.y + small.height <= 1040)
   await page.screenshot({ path: resolve(output, 'withdraw-modal-320.png'), fullPage: true }); await page.keyboard.press('Escape')

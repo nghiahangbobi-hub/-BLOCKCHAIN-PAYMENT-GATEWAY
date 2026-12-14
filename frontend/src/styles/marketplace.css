@@ -15,7 +15,7 @@
 .marketplace .key-value { align-items: flex-start; }
 .marketplace .key-value > :last-child { overflow-wrap: anywhere; min-width: 0; text-align: right; max-width: 70%; }
 .marketplace-status { display: inline-flex; align-self: flex-start; padding: 7px 12px; border-radius: 8px; color: var(--muted); background: #334155; font-size: 14px; }
-.marketplace-status--pending, .marketplace-status--awaiting_invoice { color: var(--waiting); background: #3b3020; }
+.marketplace-status--pending, .marketplace-status--awaiting_invoice, .marketplace-status--reconciling_payment, .marketplace-status--checking_invoice { color: var(--waiting); background: #3b3020; }
 .marketplace-status--approved, .marketplace-status--awaiting_payment { color: var(--focus); background: #1d355d; }
 .marketplace-status--paid { color: var(--success); background: #153a30; }
 .marketplace-status--rejected, .marketplace-status--payment_review { color: var(--error); background: #40232e; }

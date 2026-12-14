@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMarketplaceApi, mapMarketplace } from '../src/integrations/api/marketplaceApi.js'
 import { createMarketplaceResource } from '../src/features/marketplace/model/marketplaceResource.js'
-import { orderInvoiceLink, ownedRows, requestKey, marketplaceLink } from '../src/features/marketplace/model/marketplace.js'
+import { observeOrderPayment, orderInvoiceLink, ownedRows, requestKey, marketplaceLink } from '../src/features/marketplace/model/marketplace.js'
 import { resolveRoute } from '../src/app/routes/routes.js'
 
 const uuid = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`
@@ -66,5 +66,41 @@ test('late reads and mutations cannot republish private data after wallet/scope 
   assert.equal(await resource.mutate(() => { throw Error('Must not send twice') }), undefined)
   resource.clear('logged-out'); done({ status: 'APPROVED' })
   assert.equal(await mutation, undefined)
+  assert.equal(resource.getSnapshot().data, null)
+})
+
+test('paid chain observation suppresses payment before Marketplace proof is recorded', async () => {
+  const waiting = order()
+  const invoice = { invoiceId: waiting.invoice_id, orderId: waiting.request_id, merchant, originalAmount: waiting.price_snapshot,
+    chainId: waiting.chain_id, gatewayAddress: gateway, status: 'Withdrawn' }
+  const observed = await observeOrderPayment(waiting, manifest, async id => {
+    assert.equal(id, waiting.invoice_id)
+    return invoice
+  })
+  assert.equal(observed.status, 'AWAITING_PAYMENT')
+  assert.equal(observed.paymentStatus, 'RECONCILING_PAYMENT')
+  assert.equal((await observeOrderPayment(waiting, manifest, async () => ({ ...invoice, orderId: uuid(55) }))).paymentStatus, 'CHECKING_INVOICE')
+  assert.equal((await observeOrderPayment(waiting, manifest, async () => { throw Error('RPC timeout') })).paymentStatus, 'CHECKING_INVOICE')
+  assert.equal(await observeOrderPayment(waiting, manifest, async () => ({ ...invoice, status: 'Unpaid' })), waiting)
+})
+
+test('background refresh keeps data visible and does not interrupt an explicit action', async () => {
+  const resource = createMarketplaceResource()
+  await resource.load('wallet', async () => order())
+  let finishRead, finishAction
+  const check = resource.load('wallet', () => new Promise(resolve => { finishRead = resolve }), { background: true })
+  assert.equal(resource.getSnapshot().status, 'ready')
+  assert.equal(resource.getSnapshot().data.status, 'AWAITING_PAYMENT')
+  await resource.load('wallet', () => { assert.fail('Overlapping refresh') }, { background: true })
+  const action = resource.mutate(() => new Promise(resolve => { finishAction = resolve }))
+  finishRead({ ...order(), status: 'PAID' })
+  await check
+  await resource.load('wallet', () => { assert.fail('Poll during action') }, { background: true })
+  assert.equal(resource.getSnapshot().data.status, 'AWAITING_PAYMENT')
+  finishAction('saved')
+  assert.equal(await action, 'saved')
+  await resource.load('wallet', async () => ({ ...order(), status: 'PAID' }), { background: true })
+  assert.equal(resource.getSnapshot().data.status, 'PAID')
+  await resource.load('wallet', async () => { throw Object.assign(Error(), { status: 403 }) }, { background: true })
   assert.equal(resource.getSnapshot().data, null)
 })

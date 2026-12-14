@@ -1,6 +1,7 @@
 import { referenceCache, matchesDeployment } from '../../features/transactions/model/recoveryContext.js'
 import { displayError, recoveryState } from '../../features/transactions/model/transactionModel.js'
 import { newDraft } from '../../features/invoices/model/draft.js'
+import { storedAllowance } from '../../integrations/web3/allowance.js'
 
 // One application lifetime, with injected boundaries for regression tests.
 // Backend evidence remains authoritative; this store only coordinates observations.
@@ -8,10 +9,12 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
   storage = globalThis.localStorage, deployment, readPublicInvoice } = {}) {
   const listeners = new Set()
   const empty = () => ({ wallet: null, authenticated: false, view: null, snapshot: null, invoices: [], merchantLoaded: false, unresolved: [],
-    reference: null, attempt: null, nfts: null, assets: null, createdInvoice: null, busy: false, activity: null, message: null, issue: null, draft: newDraft() })
+    reference: null, attempt: null, nfts: null, assets: null, createdInvoice: null, busy: false, activity: null, message: null, issue: null,
+    walletChange: null, allowancePending: null, allowanceStatus: null, draft: newDraft() })
   let state = empty(), generation = 0, locked = false, selected = null, queuedRead = null, role = 'customer', running = false, restorePending = false
-  let activeRoute = null, navigation = 0
+  let activeRoute = null, navigation = 0, invoiceProbe = null
   const cache = () => referenceCache(deployment, storage)
+  const allowanceCache = address => storedAllowance(deployment, storage, address)
   function patch(values) {
     state = { ...state, ...('message' in values ? { issue: null } : {}), ...values }
     for (const listener of listeners) listener()
@@ -23,12 +26,15 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
   let expiryTimer = null, sessionVersion = 0
   const clearPrivate = () => {
     sessionVersion++; clearTimeout(expiryTimer); expiryTimer = null
-    patch({ authenticated: false, invoices: [], merchantLoaded: false, unresolved: [], snapshot: null, reference: null, attempt: null, createdInvoice: null, assets: null, nfts: null })
+    patch({ authenticated: false, invoices: [], merchantLoaded: false, unresolved: [], snapshot: null, reference: null, attempt: null, createdInvoice: null, assets: null, nfts: null,
+      allowancePending: null, allowanceStatus: null })
   }
   function acceptSession(session) {
     const expires = Date.parse(session?.expires_at)
     if (Number.isFinite(expires) && expires <= Date.now()) throw Object.assign(Error(), { code: 'auth_required' })
-    patch({ authenticated: true })
+    const allowancePending = state.allowancePending
+      ?? (state.wallet && deployment?.contracts?.MyUSD ? allowanceCache(state.wallet.address).read() : null)
+    patch({ authenticated: true, walletChange: null, allowancePending })
     clearTimeout(expiryTimer)
     if (Number.isFinite(expires)) expiryTimer = setTimeout(() => {
       generation++; locked = false; queuedRead = null; restorePending = false
@@ -39,10 +45,13 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     patch({ attempt: row, ...(row.operation === 'create' && row.status === 'Success' && row.invoice_id
       ? { draft: newDraft(), createdInvoice: { invoiceId: row.invoice_id, attemptId: row.attempt_id, wallet: row.wallet_address } } : {}) })
   }
-  function reset(message = null, issue = null) {
+  function reset(message = null, issue = null, walletChange = null) {
     sessionVersion++; clearTimeout(expiryTimer); expiryTimer = null
-    generation++; locked = false; selected = null; queuedRead = null; restorePending = false
-    state = empty(); patch({ message, issue })
+    invoiceProbe?.abort(); invoiceProbe = null
+    generation++; locked = false
+    if (!walletChange) selected = null
+    queuedRead = null; restorePending = false
+    state = empty(); patch({ message, issue, walletChange })
   }
   async function run(activity, action, { silent = false } = {}) {
     if (locked) return
@@ -87,6 +96,21 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (current()) patch({ unresolved })
     }
   }
+  async function restoreReference(client, address, current) {
+    const reference = cache().read(address)
+    if (!reference) return
+    let attempt
+    try {
+      const result = await client.api(`attempts/${reference.attemptId}/recovery`)
+      attempt = result?.attempt
+    } catch {
+      // Keep recovery available when the backend cannot confirm the outcome.
+    }
+    if (!current()) return
+    if (attempt?.attempt_id === reference.attemptId && recoveryState(reference, attempt).terminal
+      && cache().read(address)?.attemptId === reference.attemptId) cache().clear(address)
+    patch({ reference: cache().read(address) })
+  }
   async function snapshotFor(client, id, current) {
     if (!state.authenticated) return
     const row = state.invoices.find(item => item.index.invoice_id === id)
@@ -96,21 +120,31 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (current() && selected === id) patch({ snapshot })
     } catch { /* Missing private metadata cannot invent a historical R or change payment. */ }
   }
-  async function connect(request) {
+  async function connect(request, expectedAddress) {
     const startRoute = navigation
     return run('wallet', async current => {
       const client = api(), address = await client.wallet(request)
       if (!current()) return
+      if (expectedAddress && address.toLowerCase() !== expectedAddress.toLowerCase()) {
+        throw Object.assign(Error(), { code: 'wallet_connection_failed' })
+      }
       // Wallet connection is distinct from server authentication.
       patch({ wallet: { address, ethWei: null }, authenticated: false, invoices: [], merchantLoaded: false, assets: null, unresolved: [], snapshot: null,
-        nfts: null, reference: cache().read(address), attempt: null, view: null })
+        nfts: null, reference: null, attempt: null, view: null })
       const balance = await client.provider.getBalance(address)
       if (!current()) return
       patch({ wallet: { address, ethWei: balance.toString() } })
+      if (state.walletChange) {
+        // The new wallet may connect silently, but must explicitly sign SIWE.
+        if (selected) queuedRead = selected
+        return
+      }
       try {
         const session = await client.session(address)
         if (!current()) return
         acceptSession(session)
+        await restoreReference(client, address, current)
+        if (!current()) return
         await collections(client, address, current)
       } catch (error) {
         if (current()) {
@@ -119,7 +153,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
         }
       }
       if (current() && selected) queuedRead = selected
-    }, { silent: !request })
+    }, { silent: !request && !state.walletChange })
   }
   const actions = {
     connect: () => connect(true),
@@ -128,7 +162,9 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (!address) throw Object.assign(Error(), { code: 'missing_wallet' })
       const session = await client.signIn(address, current)
       if (!current() || !session) return
-      acceptSession(session); patch({ reference: cache().read(address) })
+      acceptSession(session)
+      await restoreReference(client, address, current)
+      if (!current()) return
       await collections(client, address, current)
       if (current() && selected) queuedRead = selected
     }),
@@ -170,6 +206,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (activeRoute !== key) {
         navigation++
         activeRoute = key
+        invoiceProbe?.abort(); invoiceProbe = null
         if (state.message) patch({ message: null })
       }
       role = route.role
@@ -182,6 +219,20 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     },
     // Independent public-chain evidence: never acquires the transaction/busy lock.
     readInvoiceReward: invoice => api().invoiceReward(invoice),
+    async refreshInvoice() {
+      if (!selected || !readPublicInvoice || locked || invoiceProbe || state.view?.invoice?.status === 'Withdrawn') return
+      const id = selected, epoch = generation, routeVersion = navigation, view = state.view
+      const probe = new AbortController()
+      invoiceProbe = probe
+      try {
+        const fresh = await readPublicInvoice(id, { signal: probe.signal })
+        if (generation === epoch && navigation === routeVersion && selected === id && !locked && state.view === view
+          && (view?.invoice?.status !== fresh.status || view?.invoice?.invoiceId !== id)) {
+          await actions.readInvoice(id)
+        }
+      } catch { /* Keep the last confirmed observation if the background read fails. */ }
+      finally { if (invoiceProbe === probe) invoiceProbe = null }
+    },
     readInvoice(id, changedPrice = false) {
       selected = id
       patch({ view: null, snapshot: null })
@@ -216,6 +267,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const client = api(), address = state.wallet?.address
       if (!address || !state.authenticated) throw Object.assign(Error(), { code: 'auth_required' })
       if (state.reference || state.unresolved.length) throw Object.assign(Error(), { code: 'unresolved' })
+      if (state.allowancePending && ['approve', 'pay'].includes(operation)) throw Object.assign(Error(), { code: 'allowance_pending' })
       const id = state.view?.invoice?.invoiceId
       const flow = client.transactions(value => {
         const reference = ['approve', 'pay'].includes(operation) ? { ...value, invoiceId: id } : value
@@ -254,7 +306,11 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const row = result.attempt ?? result
       acceptAttempt(row)
       patch({ assets: null, nfts: null })
-      if (recoveryState(reference, row).terminal) { cache().clear(address); patch({ reference: null }) }
+      const terminal = recoveryState(reference, row).terminal
+      if (terminal) {
+        cache().clear(address)
+        patch({ reference: null, unresolved: state.unresolved.filter(item => item.attempt_id !== row.attempt_id) })
+      }
       else { cache().save(reference); patch({ reference }) }
       if (row.invoice_id && selected === row.invoice_id) {
         const view = await client.checkout(row.invoice_id, address)
@@ -262,6 +318,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       }
       await collections(client, address, current)
       if (current() && selected === row.invoice_id) await snapshotFor(client, row.invoice_id, current)
+      if (current() && terminal) patch({ message: recoveryState(reference, row).title })
       return row
     }),
     cancelCreate: (candidate = state.reference) => run('recovery', async current => {
@@ -302,11 +359,47 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const result = await api().assets(state.wallet?.address)
       if (current()) patch({ assets: result, wallet: { ...state.wallet, ethWei: result.ethWei } })
     }),
+    setAllowance: amount => run('allowance', async current => {
+      const address = state.wallet?.address
+      if (!address || !state.authenticated || role !== 'customer') throw Object.assign(Error(), { code: 'auth_required' })
+      if (state.reference || state.unresolved.length) throw Object.assign(Error(), { code: 'unresolved' })
+      const cacheForWallet = allowanceCache(address)
+      const pending = state.allowancePending ?? cacheForWallet.read()
+      if (pending) { patch({ allowancePending: pending }); return }
+      const client = api()
+      patch({ allowanceStatus: null })
+      const reference = await client.allowance().set(address, amount, current)
+      if (reference) cacheForWallet.save(reference)
+      if (!current()) return
+      patch({ allowancePending: reference, allowanceStatus: reference ? null : 'unchanged' })
+    }),
+    checkAllowance: () => {
+      const reference = state.allowancePending, address = state.wallet?.address
+      if (!reference || !address || !state.authenticated) return
+      return run('allowance', async current => {
+        const client = api()
+        const result = await client.allowance().check(address, reference)
+        if (!current() || result === 'pending') return
+        allowanceCache(address).clear()
+        patch({ allowancePending: null, allowanceStatus: result, assets: null })
+        if (selected) queuedRead = selected
+      })
+    },
   }
-  function changed() {
+  function changed(reason, reconnect, expectedAddress) {
+    const previous = state.walletChange
+    if (!state.wallet && !previous) return
+    const hadSession = state.authenticated || previous?.hadSession === true
     if (state.wallet) void signOut().catch(() => {})
-    reset(displayError({ code: 'wallet_changed' }), { code: 'wallet_changed', activity: 'wallet' })
+    reset(null, null, { reason, hadSession })
+    if (reconnect) void connect(false, expectedAddress)
   }
+  function accountsChanged(accounts) {
+    const address = accounts?.[0]
+    if (address && address.toLowerCase() === state.wallet?.address.toLowerCase()) return
+    changed(address ? 'account' : 'disconnect', !!address, address)
+  }
+  const chainChanged = () => changed('network', true)
   return {
     actions,
     getSnapshot: () => state,
@@ -314,15 +407,16 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     start() {
       if (running) return
       running = true
-      ethereum?.on?.('accountsChanged', changed); ethereum?.on?.('chainChanged', changed)
+      ethereum?.on?.('accountsChanged', accountsChanged); ethereum?.on?.('chainChanged', chainChanged)
       // Passive restore never requests permission or a signature.
       if (ethereum) { if (locked) restorePending = true; else void connect(false) }
       else if (selected && !locked) void actions.readInvoice(selected)
     },
     stop() {
       clearTimeout(expiryTimer); expiryTimer = null
+      invoiceProbe?.abort(); invoiceProbe = null
       running = false; generation++; locked = false; queuedRead = null; restorePending = false
-      ethereum?.removeListener?.('accountsChanged', changed); ethereum?.removeListener?.('chainChanged', changed)
+      ethereum?.removeListener?.('accountsChanged', accountsChanged); ethereum?.removeListener?.('chainChanged', chainChanged)
       patch({ busy: false, activity: null })
     },
   }

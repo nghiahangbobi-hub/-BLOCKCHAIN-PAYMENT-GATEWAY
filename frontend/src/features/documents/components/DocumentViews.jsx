@@ -1,7 +1,9 @@
 import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Field, KeyValue, Modal, Notice } from '../../../shared/ui/index.jsx'
+import { Button, Card, Field, KeyValue, Notice } from '../../../shared/ui/index.jsx'
 import { getDocument, getPublicMerchantProfile, invoiceDocumentPath, putDocument } from '../../../integrations/api/documentApi.js'
+import { createMarketplaceApi } from '../../../integrations/api/marketplaceApi.js'
+import { useMarketplace } from '../../marketplace/model/useMarketplace.js'
 import ReceiptStatus from './ReceiptStatus.jsx'
 
 function errorText(error, missing) {
@@ -51,13 +53,6 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
   const { result, reload } = useDocument(readPrivate, path)
   const [uploadRevision, setUploadRevision] = useState(autoUpload ? 1 : 0)
   const [uploadResult, setUploadResult] = useState(null)
-  const [pdfRequest, setPdfRequest] = useState({ action: null, error: null })
-  const [preview, setPreview] = useState(null)
-  const pendingPdf = useRef(null)
-  useEffect(() => () => pendingPdf.current?.abort(), [])
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
-  const filename = `receipt-${invoice.invoice_id}.pdf`
-
   useEffect(() => {
     if (!canUpload || !uploadRevision) return
     const controller = new AbortController()
@@ -72,101 +67,82 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
     return () => controller.abort()
   }, [canUpload, path, readPrivate, reload, uploadRevision])
 
-  async function openReceipt(action) {
-    if (pendingPdf.current) return
-    const controller = new AbortController()
-    pendingPdf.current = controller
-    setPdfRequest({ action, error: null })
-    try {
-      const receipt = invoiceDocumentPath(invoice, 'receipts')
-      const blob = await readPrivate(wallet => getDocument(`${receipt}/pdf`, wallet, controller.signal, { pdf: true }))
-      if (!blob || controller.signal.aborted) return
-      // A receipt can become available after the first invoice read while the listener catches up.
-      // Refresh through the same authenticated path; never override a permission result locally.
-      reload()
-      const url = URL.createObjectURL(blob)
-      if (action === 'preview') {
-        setPreview(url)
-        return
-      }
-      const link = document.createElement('a')
-      link.href = url
-      link.download = filename
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (error) {
-      if (!controller.signal.aborted) setPdfRequest({ action: null, error })
-    } finally {
-      pendingPdf.current = null
-      if (!controller.signal.aborted) setPdfRequest(state => ({ ...state, action: null }))
-    }
-  }
-
   const latestUpload = uploadResult?.revision === uploadRevision ? uploadResult : null
   const uploading = canUpload && uploadRevision > 0 && !latestUpload
   const mayUpload = canUpload && !uploading && (latestUpload?.error || (!latestUpload?.data && result?.error?.status === 404))
   const savedInvoice = result?.data?.document
   return <Card className={`stack document-card ${compact ? 'document-card--compact' : ''}`}>
     <h2>{compact ? 'Chứng từ' : `Chứng từ hóa đơn #${invoice.invoice_id}`}</h2>
-    <ReceiptStatus compact={compact} invoice={invoice} readPrivate={readPrivate} />
-    {uploading && <p role="status">Đang tải hóa đơn JSON lên IPFS…</p>}
-    {latestUpload?.data && <p role="status">Đã lưu hóa đơn JSON.</p>}
-    {latestUpload?.error && <Notice tone="error" title="Chưa tải được hóa đơn JSON lên IPFS.">
-      Hóa đơn đã được xác minh. Lần thử lại chỉ gửi tài liệu.
-    </Notice>}
-    {!result && !uploading && <p role="status">Đang tải hóa đơn…</p>}
-    {result?.error && !uploading && !latestUpload?.error &&
-      <StatusPanel inline label="Hóa đơn điện tử" tone={result.error.status === 404 ? 'pending' : 'error'}
-        title={errorText(result.error, 'Hóa đơn điện tử chưa sẵn sàng.')} />}
-    {savedInvoice && <details open={!compact}>
-      <summary>Digital Invoice JSON · Xem nội dung</summary>
-      <KeyValue label="Order ID" value={savedInvoice.order_id}/>
-      <KeyValue label="Tổng hóa đơn" value={`${savedInvoice.total_myusd} MyUSD`}/>
-      <KeyValue label="Tỷ giá tham khảo" value={`${savedInvoice.vnd_per_myusd} VND/MyUSD`}/>
-      <ul className="document-items">
-        {savedInvoice.items.map((item, index) => <li key={index}>
-          {item.name} · Số lượng {item.quantity} · {item.unit_price} MyUSD
-        </li>)}
-      </ul>
-    </details>}
-    <div className="actions">
-      {mayUpload && <Button onClick={() => setUploadRevision(value => value + 1)}>
-        {latestUpload?.error ? 'Thử tải lên lại' : 'Tải lên hóa đơn JSON'}
-      </Button>}
-      <Button variant="neutral" disabled={!result || uploading} onClick={reload}>Đọc lại hóa đơn JSON</Button>
-      <Button variant="neutral" disabled={!!pdfRequest.action} onClick={() => openReceipt('preview')}>
-        {pdfRequest.action === 'preview' ? 'Đang mở PDF…' : 'Xem biên lai PDF'}
-      </Button>
-      <Button disabled={!!pdfRequest.action} onClick={() => openReceipt('download')}>
-        {pdfRequest.action === 'download' ? 'Đang tải PDF…' : 'Tải biên lai PDF'}
-      </Button>
-    </div>
-    {pdfRequest.error && <Notice tone="error" title={errorText(pdfRequest.error, 'Biên lai chưa sẵn sàng.')}/>}
-    {preview && <Modal className="receipt-preview" title={`Biên lai hóa đơn #${invoice.invoice_id}`} onClose={() => setPreview(null)}>
-      <div className="receipt-preview-actions">
-        <a className="button button--primary" href={preview} download={filename}>Tải PDF</a>
-        <Button variant="neutral" onClick={() => setPreview(null)}>Đóng PDF</Button>
+    <ReceiptStatus key={path} compact={compact} invoice={invoice} readPrivate={readPrivate} />
+    <section className="stack" aria-label="Hóa đơn điện tử JSON">
+      <h3>Hóa đơn điện tử (JSON)</h3>
+      {uploading && <p role="status">Đang tải hóa đơn JSON lên IPFS…</p>}
+      {latestUpload?.data && <p role="status">Đã lưu hóa đơn JSON.</p>}
+      {latestUpload?.error && <Notice tone="error" title="Chưa tải được hóa đơn JSON lên IPFS.">
+        Hóa đơn đã được xác minh. Lần thử lại chỉ gửi tài liệu.
+      </Notice>}
+      {!result && !uploading && <p role="status">Đang tải hóa đơn…</p>}
+      {result?.error && !uploading && !latestUpload?.error &&
+        <StatusPanel inline label="Hóa đơn điện tử" tone={result.error.status === 404 ? 'pending' : 'error'}
+          title={errorText(result.error, 'Hóa đơn điện tử chưa sẵn sàng.')} />}
+      {savedInvoice && <details open={!compact}>
+        <summary>Xem nội dung hóa đơn</summary>
+        <KeyValue label="Order ID" value={savedInvoice.order_id}/>
+        <KeyValue label="Tổng hóa đơn" value={`${savedInvoice.total_myusd} MyUSD`}/>
+        <KeyValue label="Tỷ giá tham khảo" value={`${savedInvoice.vnd_per_myusd} VND/MyUSD`}/>
+        <ul className="document-items">
+          {savedInvoice.items.map((item, index) => <li key={index}>
+            {item.name} · Số lượng {item.quantity} · {item.unit_price} MyUSD
+          </li>)}
+        </ul>
+      </details>}
+      <div className="actions">
+        {mayUpload && <Button onClick={() => setUploadRevision(value => value + 1)}>
+          {latestUpload?.error ? 'Thử tải lên lại' : 'Tải lên hóa đơn JSON'}
+        </Button>}
+        <Button variant="neutral" disabled={!result || uploading} onClick={reload}>Đọc lại hóa đơn JSON</Button>
       </div>
-      <iframe src={preview} title="Nội dung biên lai PDF"/>
-    </Modal>}
+    </section>
   </Card>
 }
 
 function historyKey(row) {
-  return `${row.chain_id}/${row.gateway_address}/${row.invoice_id}`
+  return `${row.chain_id}/${row.gateway_address.toLowerCase()}/${row.invoice_id}`
 }
 
+const marketplace = createMarketplaceApi()
+
 export function PaidInvoiceHistory({ readPrivate }) {
-  const { result, reload } = useDocument(readPrivate, 'history')
+  const products = useRef(null)
+  const read = useCallback(async (wallet, signal) => {
+    const rows = await getDocument('history', wallet, signal)
+    if (signal.aborted) return
+    if (!rows.length) { products.current = null; return rows }
+    const invoiceKeys = JSON.stringify(rows.map(historyKey).sort())
+    if (products.current?.invoiceKeys !== invoiceKeys) {
+      // Product labels are optional; a temporary order lookup failure must leave the history usable.
+      const orders = await marketplace.orders({ signal }).catch(() => null)
+      if (orders && !signal.aborted) {
+        const owner = wallet.toLowerCase()
+        const byInvoice = new Map(orders.filter(row => row.customer_wallet.toLowerCase() === owner && row.status === 'PAID')
+          .map(row => [historyKey(row), row.product_snapshot]))
+        products.current = { invoiceKeys, byInvoice }
+      }
+    }
+    const byInvoice = products.current?.invoiceKeys === invoiceKeys ? products.current.byInvoice : null
+    return rows.map(row => ({ ...row, product: byInvoice?.get(historyKey(row)) }))
+  }, [])
+  const { data, error, status, refreshing, reload } = useMarketplace('paid-invoice-history', read)
   const [selected, setSelected] = useState(null)
-  const rows = result?.data ?? []
+  const rows = data ?? []
+  const refresh = () => { products.current = null; void reload() }
   return <div className="stack">
-    <div className="actions"><Button variant="neutral" disabled={!result} onClick={reload}>Làm mới lịch sử</Button></div>
-    {!result && <Card><p role="status">Đang tải lịch sử…</p></Card>}
-    {result?.error && <StatusPanel label="Lịch sử" title="Chưa tải được lịch sử hóa đơn">
-      {errorText(result.error, 'Không tìm thấy lịch sử hóa đơn.')}
+    <div className="actions"><Button variant="neutral" disabled={status === 'loading' || refreshing} onClick={refresh}>Làm mới lịch sử</Button></div>
+    {status === 'loading' && <Card><p role="status">Đang tải lịch sử…</p></Card>}
+    {error && <StatusPanel label="Lịch sử" title="Chưa tải được lịch sử hóa đơn">
+      {errorText(error, 'Không tìm thấy lịch sử hóa đơn.')}
     </StatusPanel>}
-    {result?.data && rows.length === 0 && <StatusPanel label="Lịch sử" tone="empty" title="Chưa có hóa đơn đã thanh toán"
+    {status === 'ready' && rows.length === 0 && <StatusPanel label="Lịch sử" tone="empty" title="Chưa có hóa đơn đã thanh toán"
       actions={<a className="button button--primary" href="#/customer/catalog">Khám phá cửa hàng</a>}>
       Hóa đơn sẽ xuất hiện tại đây sau khi thanh toán được xác minh.
     </StatusPanel>}
@@ -174,6 +150,8 @@ export function PaidInvoiceHistory({ readPrivate }) {
       const key = historyKey(row)
       return <div key={key} className="stack"><Card className="stack document-card">
         <h2>Hóa đơn #{row.invoice_id}</h2>
+        {row.product && <KeyValue label="Tài khoản game"
+          value={[row.product.name, row.product.code].filter(Boolean).join(' · ')}/>}
         <KeyValue label="Merchant" value={row.merchant_address}/>
         <KeyValue label="Đã trả" value={row.paid_amount === null ? 'Chưa có số tiền lịch sử' : `${row.paid_amount} MyUSD`}/>
         {row.paid_at && <KeyValue label="Thời gian thanh toán" value={new Intl.DateTimeFormat('vi-VN', {

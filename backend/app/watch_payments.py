@@ -14,7 +14,7 @@ from requests.exceptions import RequestException
 from web3 import Web3
 from web3.exceptions import Web3Exception
 
-from .gateway import PaymentConfigurationError
+from .gateway import CHAIN_ID, PaymentConfigurationError
 from .payment_store import PaymentEvidenceConflict, PaymentStore
 from .payment_verification import InvalidPaymentHistory, PaymentRangeUnavailable, PaymentVerifier
 
@@ -78,13 +78,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from-block', type=int, help='First block for a new checkpoint or an observe-only scan')
     parser.add_argument('--interval', type=float, default=5, help='Seconds between polls')
-    parser.add_argument('--batch-size', '--block-range', type=int, default=100, help='Blocks per RPC log query (1–100)')
+    parser.add_argument('--batch-size', '--block-range', type=int,
+                        help='Blocks per RPC log query (1–100; default 10 on Sepolia, 100 otherwise)')
     parser.add_argument('--observe-only', action='store_true', help='Print proofs without using PostgreSQL')
     parser.add_argument('--once', action='store_true', help='Scan through the current tip and exit')
     args = parser.parse_args()
     if not isfinite(args.interval) or args.interval <= 0 or (args.from_block is not None and args.from_block < 0):
         parser.error('Expected a positive interval and a non-negative start block')
-    if not 1 <= args.batch_size <= 100:
+    if args.batch_size is not None and not 1 <= args.batch_size <= 100:
         parser.error('--batch-size must be between 1 and 100')
 
     load_dotenv()
@@ -94,6 +95,8 @@ def main():
     except (PaymentConfigurationError, ValueError, Web3Exception) as error:
         parser.exit(1, f'{error}\n')
 
+    # The Sepolia RPC used for demos caps log requests at ten blocks.
+    batch_size = args.batch_size if args.batch_size is not None else (10 if verifier.chain_id == CHAIN_ID else 100)
     next_block = args.from_block
     announced = False
     while True:
@@ -108,12 +111,12 @@ def main():
                 if not announced:
                     print(f'Payment listener checkpoint: next block {checkpoint.next_block}.', file=sys.stderr, flush=True)
                     announced = True
-                sync_checkpoint(verifier, store, checkpoint, tip, args.batch_size)
+                sync_checkpoint(verifier, store, checkpoint, tip, batch_size)
             else:
                 if next_block is None:
                     next_block = tip
                 while next_block <= tip:
-                    last_block = min(next_block + args.batch_size - 1, tip)
+                    last_block = min(next_block + batch_size - 1, tip)
                     _emit(list(verifier.scan(next_block, last_block)))
                     next_block = last_block + 1
             if args.once:

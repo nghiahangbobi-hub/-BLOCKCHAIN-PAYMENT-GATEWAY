@@ -4,6 +4,7 @@ export const stateLabels = {
   PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy',
   AWAITING_INVOICE: 'Đang chuẩn bị hóa đơn', AWAITING_PAYMENT: 'Chờ thanh toán',
   PAID: 'Đã thanh toán', PAYMENT_REVIEW: 'Cần kiểm tra thanh toán',
+  RECONCILING_PAYMENT: 'Đang đối soát thanh toán', CHECKING_INVOICE: 'Chưa xác minh trạng thái hóa đơn',
 }
 export function marketplaceLink(role, kind, id = '') {
   const name = kind === 'request' ? 'purchase-requests' : 'orders'
@@ -28,6 +29,21 @@ export function orderMatchesInvoice(order, invoice, deployment) {
     && order.invoice_id === invoice.invoiceId && invoice.orderId === order.request_id
     && invoice.merchant.toLowerCase() === order.merchant_wallet.toLowerCase()
     && invoice.originalAmount === order.price_snapshot
+}
+
+// The public chain observation controls the CTA. Only the verified backend
+// projection can mark the Marketplace order paid or release its documents.
+export async function observeOrderPayment(order, deployment, readInvoice, signal) {
+  if (order?.status !== 'AWAITING_PAYMENT' || !orderInvoiceLink(order, deployment)) return order
+  try {
+    const invoice = await readInvoice(order.invoice_id, { signal })
+    if (invoice.chainId !== order.chain_id || invoice.gatewayAddress.toLowerCase() !== order.gateway_address.toLowerCase()
+      || !orderMatchesInvoice(order, invoice, deployment)) return { ...order, paymentStatus: 'CHECKING_INVOICE' }
+    return ['Paid', 'Withdrawn'].includes(invoice.status) ? { ...order, paymentStatus: 'RECONCILING_PAYMENT' } : order
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { ...order, paymentStatus: 'CHECKING_INVOICE' }
+  }
 }
 export function vipTier(bps) {
   return { 0: 'Standard', 1000: 'Silver', 1500: 'Gold', 2000: 'Diamond' }[bps] ?? 'Chưa xác định'

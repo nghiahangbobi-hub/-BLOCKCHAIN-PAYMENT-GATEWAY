@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPaymentStore } from '../src/app/runtime/createPaymentStore.js'
+import { referenceCache } from '../src/features/transactions/model/recoveryContext.js'
+import { showRecovery } from '../src/features/transactions/model/transactionModel.js'
 
 const wallet = '0x' + '11'.repeat(20)
 const gateway = '0x' + 'aa'.repeat(20)
@@ -97,9 +99,35 @@ function fixture(options = {}) {
     nfts: async () => ({ count: '0', discountBps: 0, tokens: [] }),
   }
   const store = createPaymentStore({ createApi: () => client, signOut: async () => { calls.push(['logout']) }, ethereum, deployment,
+    readPublicInvoice: options.readPublicInvoice,
     storage: { getItem: key => memory.get(key), setItem: (key, value) => memory.set(key, value), removeItem: key => memory.delete(key) } })
   return { store, calls, listeners, memory, client }
 }
+test('background invoice probe updates confirmed status without signing and discards old routes', async () => {
+  let status = 'Unpaid', finish
+  const { store, calls, client } = fixture({ readPublicInvoice: id => {
+    if (status === 'pending') return new Promise(resolve => { finish = resolve })
+    return Promise.resolve({ invoiceId: id, status })
+  } })
+  client.checkout = async id => { calls.push(['checkout', id]); return observation(id, status) }
+  const checkout = id => store.actions.selectRoute({ role: 'customer', page: 'checkout', invoiceId: id, hash: '#/customer/checkout?invoice=' + id })
+  await store.actions.connect()
+  checkout('1')
+  await flush()
+  await store.actions.refreshInvoice()
+  assert.deepEqual(calls.filter(([kind]) => kind === 'checkout'), [['checkout', '1']])
+  status = 'Paid'
+  await store.actions.refreshInvoice()
+  assert.equal(store.getSnapshot().view.invoice.status, 'Paid')
+  status = 'pending'
+  const old = store.actions.refreshInvoice()
+  store.actions.selectRoute({ role: 'customer', page: 'orders', hash: '#/customer/orders' })
+  finish({ invoiceId: '1', status: 'Withdrawn' })
+  await old
+  assert.equal(store.getSnapshot().view, null)
+  assert.deepEqual(calls.filter(([kind]) => kind === 'checkout'), [['checkout', '1'], ['checkout', '1']])
+  assert.ok(calls.every(([kind]) => kind !== 'send'))
+})
 test('Customer session reads recovery only, never Merchant invoices; role navigation retains verified session', async () => {
   const { store, calls } = fixture()
   await store.actions.connect()
@@ -138,6 +166,40 @@ test('wallet/network events clear private rows, quote and UI draft; late invoice
   assert.equal(state.draft.orderId, ''); assert.deepEqual(state.invoices, [])
   store.stop()
 })
+test('switching accounts connects the new address and waits for explicit SIWE', async () => {
+  const { store, calls, client, listeners, memory } = fixture()
+  const newWallet = '0x' + '34'.repeat(20)
+  memory.set(`bpg-attempt:11155111:${gateway}:${newWallet}`, JSON.stringify({
+    wallet: newWallet, gateway, chainId: 11155111, attemptId: 'previous-attempt',
+  }))
+  store.start()
+  await flush()
+  assert.equal(store.getSnapshot().authenticated, true)
+  store.actions.updateDraft({ orderId: 'private', items: [] })
+  let signatures = 0
+  client.wallet = async request => { assert.equal(request, false); return newWallet }
+  client.signIn = async address => {
+    assert.equal(address, newWallet)
+    signatures++
+    return { wallet: newWallet, chain_id: 11155111 }
+  }
+  const checks = calls.filter(([kind]) => kind === 'session').length
+  listeners.accountsChanged([newWallet])
+  assert.equal(store.getSnapshot().authenticated, false)
+  assert.equal(store.getSnapshot().draft.orderId, '')
+  await flush()
+  assert.equal(store.getSnapshot().wallet.address, newWallet)
+  assert.equal(store.getSnapshot().reference, null)
+  assert.deepEqual(store.getSnapshot().walletChange, { reason: 'account', hadSession: true })
+  assert.equal(calls.filter(([kind]) => kind === 'session').length, checks)
+  assert.equal(signatures, 0)
+  await store.actions.authenticate()
+  assert.equal(store.getSnapshot().authenticated, true)
+  assert.equal(store.getSnapshot().walletChange, null)
+  assert.equal(store.getSnapshot().reference.attemptId, 'previous-attempt')
+  assert.equal(signatures, 1)
+  store.stop()
+})
 test('changing route during a read queues only the latest invoice and suppresses stale data', async () => {
   let release
   const readIds = []
@@ -172,6 +234,38 @@ test('backend recovery reads only and keeps Unknown blocked across page changes'
   assert.equal(calls.filter(row => row[0] === 'send').length, 0)
   assert.equal(calls.filter(row => row[0] === 'refresh').length, 1)
 })
+for (const [role, operation] of [['customer', 'pay'], ['merchant', 'withdraw']]) {
+  test(`restoring a verified ${operation} clears its cached recovery reference`, async () => {
+    const { store, client, memory, calls } = fixture()
+    const cache = referenceCache(deployment, {
+      getItem: key => memory.get(key), setItem: (key, value) => memory.set(key, value),
+      removeItem: key => memory.delete(key),
+    })
+    cache.save({ attemptId: 'settled', operation, invoiceId: '6',
+      wallet, chainId: deployment.chainId, gateway })
+    client.api = async (path, body) => {
+      assert.equal(path, 'attempts/settled/recovery')
+      assert.equal(body, undefined)
+      return { attempt: { attempt_id: 'settled', operation, status: 'Success' } }
+    }
+    store.actions.selectRoute({ role, page: 'orders', hash: `#/${role}/orders` })
+    await store.actions.connect()
+    const { reference, unresolved, attempt } = store.getSnapshot()
+    assert.equal(cache.read(wallet), null)
+    assert.equal(showRecovery(reference, unresolved, attempt), false)
+    assert.equal(calls.filter(([kind]) => ['send', 'refresh'].includes(kind)).length, 0)
+  })
+}
+
+test('restoring recovery keeps a cached attempt when verification is temporarily unavailable', async () => {
+  const { store, client } = fixture()
+  store.actions.chooseAttempt({ attempt_id: 'still-open', invoice_id: '1',
+    chain_id: deployment.chainId, gateway_address: gateway, wallet_address: wallet, operation: 'pay' })
+  client.api = async () => { throw Object.assign(Error(), { status: 503 }) }
+  await store.actions.connect()
+  assert.equal(store.getSnapshot().reference.attemptId, 'still-open')
+})
+
 test('local disconnect clears the UI without claiming to revoke a server session', async () => {
   const { store, calls } = fixture()
   await store.actions.connect(); store.actions.clearLocalSession()
@@ -208,6 +302,9 @@ test('document reads check the session and discard responses after logout or wal
   await flush(); listeners.accountsChanged(); release({ private: true })
   assert.equal(await late, undefined)
   await store.actions.connect()
+  assert.equal(store.getSnapshot().authenticated, false)
+  client.signIn = async () => ({ wallet, chain_id: 11155111 })
+  await store.actions.authenticate()
   client.session = async () => { throw Object.assign(Error(), { status: 401 }) }
   await assert.rejects(store.actions.withDocumentSession(() => assert.fail('must not read resource')), { status: 401 })
   assert.equal(store.getSnapshot().authenticated, false)

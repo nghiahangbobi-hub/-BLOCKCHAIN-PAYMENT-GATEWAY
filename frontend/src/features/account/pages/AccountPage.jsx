@@ -5,6 +5,7 @@ import { rawToMyusd } from '../../../shared/lib/money.js'
 import { merchantSummary } from '../../marketplace/model/merchantSummary.js'
 import { usePayment } from '../../../app/providers/usePayment.js'
 import { Button, Card, Heading, KeyValue, Notice } from '../../../shared/ui/index.jsx'
+import AllowanceSettings from '../components/AllowanceSettings.jsx'
 export default function AccountPage({ role }) {
   const payment = usePayment()
   const { authenticated, wallet, busy, assets, message, readAssets } = payment
@@ -15,7 +16,7 @@ export default function AccountPage({ role }) {
   return <div className="marketplace account-page">
     <Heading title={merchant ? 'Tài khoản ví' : 'Tài khoản của tôi'} subtitle={merchant ? 'Thông tin ví người bán, tài sản và phiên xác thực.' : 'Quản lý số dư, quyền sử dụng MyUSD và phiên đăng nhập.'}><span className={`marketplace-status ${authenticated ? 'marketplace-status--paid' : ''}`}>{authenticated ? 'Đã xác thực' : 'Chưa xác thực'}</span></Heading>
     {payment.wallet && <><div className="account-balances"><Card className="stack"><h2>Số dư MyUSD</h2><p className="amount">{payment.assets ? rawToMyusd(BigInt(payment.assets.myusd)) : '—'} MyUSD</p></Card><Card className="stack"><h2>Số dư ETH</h2><p className="amount break-word">{payment.assets ? formatEther(payment.assets.ethWei) : '—'} ETH</p><p className="muted">Dùng để trả phí mạng</p></Card></div>
-      {!merchant && <Card className="stack"><h2>Quản lý quyền thanh toán</h2><KeyValue label="Hợp đồng thanh toán" value={manifest.contracts.PaymentGateway.address} /><KeyValue label="Đã cho phép sử dụng" value={payment.assets ? `${rawToMyusd(BigInt(payment.assets.allowance))} MyUSD` : null} /><KeyValue label="NFT sở hữu" value={payment.assets?.nftCount} /><div className="marketplace-actions"><Button variant="neutral" disabled={payment.busy} onClick={payment.readAssets}>Đọc lại tài sản</Button><a className="button button--neutral" href="#/customer/orders">Chọn đơn hàng để thanh toán</a></div><p className="muted">Khi thanh toán, bạn xác nhận trong ví để cấp quyền sử dụng MyUSD theo số tiền trên hóa đơn.</p></Card>}
+      {!merchant && <AllowanceSettings payment={payment} key={`${wallet.address}:${authenticated}`} />}
     </>}
     <Card className="stack"><h2>Thông tin ví & phiên đăng nhập</h2><KeyValue label="Ví kết nối" value={payment.wallet?.address} /><KeyValue label="Mạng" value={networkName} />{merchant && <KeyValue label="Gateway" value={manifest.contracts.PaymentGateway.address} />}
       {!payment.wallet ? <Button disabled={payment.busy} onClick={payment.connect}>Kết nối MetaMask</Button> : <div className="actions">

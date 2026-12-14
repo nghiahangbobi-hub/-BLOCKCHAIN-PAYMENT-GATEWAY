@@ -1,8 +1,10 @@
 """Real SQL checks on an explicitly disposable local server; never application DBs."""
 import os
 import secrets
+from dataclasses import replace
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import Mock
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -10,6 +12,11 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from app.catalog_store import CatalogNotFound, CatalogStore
+from app.marketplace_store import MarketplaceStore
+from app.operations_models import Principal
+from app.payment_store import PaymentStore
+from test_marketplace_store import approve, payment_proof, product, request, resolve
+from test_operational_store import C, G, M, U, operational_db
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -54,7 +61,9 @@ def catalog(server):
                             conn.execute('''INSERT INTO bpg_catalog_product_images(product_id,image_url,is_primary,sort_order)
                                 VALUES(%s,%s,%s,%s)''', (pid, '/catalog/primary.png' if primary else '/catalog/extra.png', primary, order))
             runtime = make_conninfo(dsn, dbname=name, user='bpg_backend', password=password)
-            yield CatalogStore(runtime), owner, runtime
+            marketplace = Mock()
+            marketplace.sold_product_ids.return_value = []
+            yield CatalogStore(runtime, marketplace), owner, runtime
         finally:
             admin.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
 
@@ -95,3 +104,29 @@ def test_connection_is_read_only_and_runtime_cannot_write(catalog):
     with psycopg.connect(runtime) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("INSERT INTO bpg_catalog_games(code,name) VALUES('forbidden','forbidden')")
+
+
+@pytest.mark.parametrize('payer', [U, G], ids=['verified-buyer', 'wrong-payer'])
+def test_verified_marketplace_payment_hides_only_the_sold_product(catalog, operational_db, payer):
+    _, _, runtime = catalog
+    marketplace = MarketplaceStore(operational_db.database_url)
+    store = CatalogStore(runtime, marketplace)
+    item = replace(product(), product_id=UUID(store.detail('tft', 'SAME')['product_id']))
+    order = approve(marketplace, request(marketplace, item))['order']
+    attempt, result = resolve(operational_db, order)
+    operational_db.resolve_attempt(Principal(M, C), attempt['attempt_id'], result)
+    assert store.products()['total'] == 2  # An active reservation isn't a sale.
+
+    PaymentStore(operational_db.database_url).record_batch([payment_proof(payer)])
+    if payer == U:
+        products = store.products(limit=1)
+        assert products['total'] == 1
+        assert products['items'][0]['game_code'] == 'gta6'
+        assert store.products(limit=1, offset=1)['items'] == []
+        assert store.products('tft')['total'] == 0
+        with pytest.raises(CatalogNotFound):
+            store.detail('tft', 'SAME')
+    else:
+        assert store.products()['total'] == 2
+        assert store.detail('tft', 'SAME')['name'] == 'tft-SAME'
+    assert store.detail('gta6', 'SAME')['name'] == 'gta6-SAME'

@@ -81,7 +81,10 @@ Never print these values or add them to Git/frontend environment variables.
 | `GET /catalog/products?game=tft&limit=24&offset=0` | `{items, total, limit, offset}`; omit game for all active products |
 | `GET /catalog/games/tft/products/TFT-DEMO-001` | One product with primary image and ordered image references |
 
-Products are visible only when both the product and parent game are active.
+Products are visible only when both the product and parent game are active and
+the Marketplace reservation has not been consumed by a verified payment. Product
+routes use `PAYMENT_DATABASE_URL` to read sold product IDs and return 503 if that
+check is unavailable. Catalog data still comes from `CATALOG_DATABASE_URL`.
 Limit defaults to 24 (range 1-100); offset is nonnegative. List ordering is stable
 and includes the unique product ID. The game+product code pair identifies details.
 Prices are exact strings such as `"29.00"`, not JSON floats. Responses include only
@@ -177,11 +180,10 @@ Use the BPG-19 Kubo and encryption settings and run these services from
 .\.venv\Scripts\python.exe -m app.watch_receipts
 ```
 
-Run each command in its own process. If the RPC provider limits `eth_getLogs`
-to 10 blocks per request, start the payment listener with
-`python -m app.watch_payments --block-range 10`. The supported range is 1–100
-(default 100); it controls only batch size. Existing checkpoint/reorg/proof checks
-and the manifest deployment start block remain in effect.
+Run each command in its own process. The listener defaults to 10 blocks per
+`eth_getLogs` request on Sepolia to fit the demo provider's limit. The Hardhat
+default is 100. Use `--block-range` to set a range from 1 to 100 for your provider.
+Changing the range preserves the stored checkpoint and verification checks.
 
 The payment listener writes verified
 evidence. The receipt worker discovers that evidence and the stored invoice

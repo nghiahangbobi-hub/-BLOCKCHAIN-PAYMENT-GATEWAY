@@ -100,9 +100,9 @@ try {
   async function checkout(order) {
     await c.page.goto(base + '#/customer/orders/detail?id=' + order.order_id)
     await c.page.getByRole('link', { name: 'Tiến hành thanh toán' }).click()
-    await c.page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).waitFor()
-    await until(() => c.page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).isEnabled(), Boolean)
-    await c.page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).click()
+    await c.page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).waitFor()
+    await until(() => c.page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).isEnabled(), Boolean)
+    await c.page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).click()
     const before = sentTransactions
     await c.page.getByRole('dialog').getByRole('button', { name: 'Xác nhận trong MetaMask' }).click()
     await until(async () => token.allowance(customer, gateway.target), value => value > 0n)
@@ -219,7 +219,7 @@ try {
   await c.page.goto(base + '#/customer/orders/detail?id=' + quoteOrder.order_id)
   await c.page.getByRole('link', { name: 'Tiến hành thanh toán' }).click()
   await c.page.getByText('26.10 MyUSD', { exact: true }).waitFor()
-  await until(() => c.page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).isEnabled(), Boolean)
+  await until(() => c.page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).isEnabled(), Boolean)
   assert.equal(await c.page.getByRole('button', { name: 'Thanh toán 26.10 MyUSD', exact: true }).count(), 0)
   await c.page.screenshot({ path: fileURLToPath(new URL('customer-checkout-desktop.png', screenshots)), fullPage: true })
   await c.page.setViewportSize({ width: 390, height: 844 })

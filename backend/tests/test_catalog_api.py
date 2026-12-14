@@ -31,12 +31,15 @@ class Store:
 def test_public_reads_and_query_validation():
     browser = client(Store())
     assert browser.get('/catalog/games').json() == {'items': []}
-    assert browser.get('/catalog/products?game=tft&limit=2&offset=4').json() == {
+    products = browser.get('/catalog/products?game=tft&limit=2&offset=4')
+    assert products.headers['Cache-Control'] == 'no-store'
+    assert products.json() == {
         'items': [], 'total': 0, 'limit': 2, 'offset': 4}
     for query in ('limit=0', 'limit=101', 'offset=-1', 'game=', 'limit=abc'):
         assert browser.get('/catalog/products?' + query).status_code == 422
     response = browser.get('/catalog/games/tft/products/missing')
     assert response.status_code == 404 and 'SECRET' not in response.text
+    assert response.headers['Cache-Control'] == 'no-store'
     assert browser.post('/catalog/products', json={}).status_code == 405
 
 
@@ -71,8 +74,12 @@ def test_driver_errors_are_not_exposed(monkeypatch):
     def fail(*args, **kwargs):
         raise psycopg.OperationalError('SECRET DSN password')
     monkeypatch.setattr('app.catalog_store.psycopg.connect', fail)
-    response = client(CatalogStore('unused')).get('/catalog/products')
+    response = client(CatalogStore('unused', None)).get('/catalog/games')
     assert response.status_code == 503 and 'SECRET' not in response.text
+
+
+def test_products_unavailable_without_marketplace_configuration():
+    assert client(CatalogStore('unused', None)).get('/catalog/products').status_code == 503
 
 
 def test_product_response_is_allowlisted_and_prices_are_exact_strings():

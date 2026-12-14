@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 from .money import MYUSD_DECIMALS, myusd_amount
@@ -93,12 +94,7 @@ class PaymentStore:
     def record_batch(self, proofs):
         """Return newly committed proofs, in input order."""
         with psycopg.connect(self.database_url, connect_timeout=5) as conn:
-            new_proofs = []
-            for proof in proofs:
-                if self._record(conn, proof):
-                    new_proofs.append(proof)
-                self._project_marketplace_payment(conn, proof)
-            return new_proofs
+            return [proof for proof in proofs if self.record_proof(conn, proof)]
 
     def checkpoint(self, chain_id, gateway_address, *, from_block=None):
         """Read the deployment cursor or initialize it once from a known start block."""
@@ -133,19 +129,21 @@ class PaymentStore:
                         or not checkpoint.next_block <= proof['block_number'] <= last_block
                         or (proof['block_number'] == last_block and proof['block_hash'].lower() != last_block_hash)):
                     raise PaymentEvidenceConflict('Payment proof does not match the scanned range')
-                if self._record(conn, proof):
+                if self.record_proof(conn, proof):
                     new_proofs.append(proof)
-                self._project_marketplace_payment(conn, proof)
             return new_proofs
 
     @staticmethod
-    def _project_marketplace_payment(conn, proof):
-        """Project verified payment evidence without changing chain-owned invoice state."""
+    def record_proof(conn, proof):
+        """Store and project one verified event within the caller's transaction."""
         from .marketplace_store import project_verified_payments
+        with conn.cursor(row_factory=tuple_row) as cursor:
+            inserted = PaymentStore._record(cursor, proof)
         project_verified_payments(conn, identity=(proof['chain_id'], proof['gateway_address'].lower(), proof['invoice_id']))
+        return inserted
 
     @staticmethod
-    def _record(conn, proof):
+    def _record(cursor, proof):
         if proof['status'] != 'verified':
             raise ValueError('Only verified payment proofs can be stored')
 
@@ -156,13 +154,13 @@ class PaymentStore:
         evidence = (*identity, *event, proof['block_number'], proof['block_hash'].lower())
         history = proof.get('historical_payment')
         amounts = history_amounts(history)
-        inserted = conn.execute(
+        inserted = cursor.execute(
             INSERT_PAYMENT, (*evidence, Jsonb(history) if history is not None else None, *amounts),
         ).fetchone()
         if inserted:
             return True
 
-        existing = conn.execute(FIND_CONFLICT, (*identity, identity[0], *event)).fetchall()
+        existing = cursor.execute(FIND_CONFLICT, (*identity, identity[0], *event)).fetchall()
         if len(existing) != 1 or existing[0][:-1] != evidence:
             raise PaymentEvidenceConflict('Conflicting evidence for the invoice or event identity')
         stored_history = existing[0][-1]
@@ -173,7 +171,7 @@ class PaymentStore:
             merged_history = stored_history | history
             if merged_history != stored_history:
                 merged_amounts = history_amounts(merged_history)
-                conn.execute(
+                cursor.execute(
                     """
                     UPDATE bpg_verified_payments
                     SET historical_payment = %s, payment_decimals = %s,

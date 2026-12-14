@@ -1,10 +1,10 @@
 import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { useCallback, useState } from 'react'
 import { createMarketplaceApi } from '../../../integrations/api/marketplaceApi.js'
-import { manifest } from '../../../integrations/web3/liveApi.js'
+import { manifest, readPublicInvoice } from '../../../integrations/web3/liveApi.js'
 import { Button, Card, Heading } from '../../../shared/ui/index.jsx'
 import { useMarketplace } from '../model/useMarketplace.js'
-import { marketplaceLink, orderInvoiceLink, ownedRows, stateLabels } from '../model/marketplace.js'
+import { marketplaceLink, observeOrderPayment, orderInvoiceLink, ownedRows, stateLabels } from '../model/marketplace.js'
 import { MarketplaceStatus, ResourceState, SnapshotProduct, WalletAccess } from '../components/MarketplaceViews.jsx'
 
 const api = createMarketplaceApi()
@@ -15,13 +15,22 @@ function List({ route }) {
   const role = route.role, merchant = role === 'merchant', requestsOnly = route.page === 'requests'
   const [filter, setFilter] = useState('ALL')
   const read = useCallback(async (address, signal) => {
-    const requests = ownedRows(await (merchant ? api.merchantRequests({ signal }) : api.requests({ signal })), address, role)
+    const [requestRows, customerOrders] = await Promise.all([
+      merchant ? api.merchantRequests({ signal }) : api.requests({ signal }),
+      merchant || requestsOnly ? [] : api.orders({ signal }),
+    ])
+    const requests = ownedRows(requestRows, address, role)
     if (requestsOnly) return requests.map(row => ({ ...row, kind: 'request' }))
-    if (merchant) return ownedRows(await Promise.all(requests.filter(row => row.order_id)
-      .map(row => api.order(row.order_id, role, { signal }))), address, role).map(row => ({ ...row, kind: 'order' }))
-    const orders = ownedRows(await api.orders({ signal }), address, role)
+    const orders = ownedRows(merchant ? await Promise.all(requests.filter(row => row.order_id)
+      .map(row => api.order(row.order_id, role, { signal }))) : customerOrders, address, role)
+    const observed = []
+    for (let i = 0; i < orders.length; i += 4) {
+      observed.push(...await Promise.all(orders.slice(i, i + 4)
+        .map(order => observeOrderPayment(order, manifest, readPublicInvoice, signal))))
+    }
+    if (merchant) return observed.map(row => ({ ...row, kind: 'order' }))
     const mapped = new Set(orders.map(row => row.request_id))
-    return [...orders.map(row => ({ ...row, kind: 'order' })), ...requests.filter(row => !mapped.has(row.request_id)).map(row => ({ ...row, kind: 'request' }))]
+    return [...observed.map(row => ({ ...row, kind: 'order' })), ...requests.filter(row => !mapped.has(row.request_id)).map(row => ({ ...row, kind: 'request' }))]
       .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
   }, [merchant, requestsOnly, role])
   const resource = useMarketplace(route.key, read)
@@ -44,8 +53,8 @@ function List({ route }) {
           : <div className="stack">{rows.map(row => {
             const invoiceLink = row.kind === 'order' && orderInvoiceLink(row, manifest, role)
             return <Card className="marketplace-order-card" key={row.request_id}>
-              <SnapshotProduct snapshot={row.product_snapshot}><MarketplaceStatus status={row.status} /><small className="muted break-word">{row.order_id ?? row.request_id}</small></SnapshotProduct>
-              <div className="stack"><strong className="amount-small">{row.price_snapshot} MyUSD</strong><div className="marketplace-actions"><a className="button button--neutral" href={marketplaceLink(role, row.kind, row.kind === 'order' ? row.order_id : row.request_id)}>Xem chi tiết</a>{invoiceLink && (merchant || row.status === 'AWAITING_PAYMENT') && <a className="button button--primary" href={invoiceLink}>{merchant ? 'Mở hóa đơn' : 'Thanh toán'}</a>}</div></div>
+              <SnapshotProduct snapshot={row.product_snapshot}><MarketplaceStatus status={row.paymentStatus ?? row.status} /><small className="muted break-word">{row.order_id ?? row.request_id}</small></SnapshotProduct>
+              <div className="stack"><strong className="amount-small">{row.price_snapshot} MyUSD</strong><div className="marketplace-actions"><a className="button button--neutral" href={marketplaceLink(role, row.kind, row.kind === 'order' ? row.order_id : row.request_id)}>Xem chi tiết</a>{invoiceLink && (merchant || row.status === 'AWAITING_PAYMENT') && <a className="button button--primary" href={invoiceLink}>{merchant ? 'Mở hóa đơn' : row.paymentStatus ? 'Kiểm tra hóa đơn' : 'Thanh toán'}</a>}</div></div>
             </Card>
           })}</div>}
     </ResourceState>

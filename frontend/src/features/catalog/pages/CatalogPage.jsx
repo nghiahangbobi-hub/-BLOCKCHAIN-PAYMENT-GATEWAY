@@ -12,7 +12,7 @@ function BackToGames() {
 }
 export default function CatalogPage({ route }) {
   const { status, loadingGame, games, game, rows, product, total, limit, offset, retry } = useCatalog(route)
-  if (status === 'loading') return <CatalogLoading game={loadingGame} />
+  if (status === 'loading') return <CatalogLoading game={loadingGame} detail={route.page === 'product'} />
   if (status === 'error') return <><Heading title="Tài khoản game" />
     <StatusPanel label="Danh mục" title="Chưa tải được danh mục" actions={<><Button onClick={retry}>Thử tải lại</Button><BackToGames /></>}>
       Kiểm tra kết nối rồi thử tải lại danh sách tài khoản.

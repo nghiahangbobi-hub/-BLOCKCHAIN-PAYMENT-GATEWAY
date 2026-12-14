@@ -1,10 +1,12 @@
-"""Read-only presentation catalog, independent of the payment database."""
+"""Read-only presentation catalog with Marketplace sold inventory filtering."""
 import os
 from contextlib import contextmanager
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
+
+from .marketplace_store import MarketplaceStore
 
 
 class CatalogUnavailable(Exception):
@@ -28,7 +30,9 @@ def catalog_store():
             raise CatalogUnavailable()
     except (psycopg.Error, ValueError):
         raise CatalogUnavailable() from None
-    return CatalogStore(dsn)
+    payment_dsn = os.getenv('PAYMENT_DATABASE_URL')
+    marketplace = MarketplaceStore(payment_dsn) if payment_dsn else None
+    return CatalogStore(dsn, marketplace)
 
 
 PRODUCT_SELECT = '''SELECT p.product_id, p.code, p.name, p.description, p.price_myusd,
@@ -52,8 +56,17 @@ def product(row):
 
 
 class CatalogStore:
-    def __init__(self, dsn):
+    def __init__(self, dsn, marketplace):
         self._dsn = dsn
+        self._marketplace = marketplace
+
+    def _sold_product_ids(self, product_id=None):
+        if self._marketplace is None:
+            raise CatalogUnavailable()
+        try:
+            return self._marketplace.sold_product_ids(product_id)
+        except (psycopg.Error, ValueError):
+            raise CatalogUnavailable() from None
 
     @contextmanager
     def _read(self):
@@ -86,14 +99,21 @@ class CatalogStore:
             return {'items': rows}
 
     def products(self, game=None, limit=24, offset=0):
+        sold_ids = self._sold_product_ids()
         with self._read() as conn:
+            where = ' AND NOT (p.product_id = ANY(%s::uuid[]))'
+            params = (sold_ids,)
             if game is not None:
-                self._game(conn, game)
-            where = ' AND g.code=%s' if game is not None else ''
-            params = (game,) if game is not None else ()
+                where += ' AND g.code=%s'
+                params += (game,)
             total = conn.execute('''SELECT count(*) AS n FROM public.bpg_catalog_products p
                 JOIN public.bpg_catalog_games g ON g.game_id=p.game_id
                 WHERE p.is_active AND g.is_active''' + where, params).fetchone()['n']
+            if total == 0:
+                if game is not None:
+                    # Distinguish an active game with no products from a missing game.
+                    self._game(conn, game)
+                return {'items': [], 'total': 0, 'limit': limit, 'offset': offset}
             rows = conn.execute(PRODUCT_SELECT + where +
                 ' ORDER BY g.sort_order, g.code, p.created_at DESC, p.product_id LIMIT %s OFFSET %s',
                 (*params, limit, offset)).fetchall()
@@ -101,12 +121,18 @@ class CatalogStore:
 
     def detail(self, game_code, product_code):
         with self._read() as conn:
-            row = conn.execute(PRODUCT_SELECT + ' AND g.code=%s AND p.code=%s', (game_code, product_code)).fetchone()
-            if not row:
-                raise CatalogNotFound()
-            result = product(row)
-            images = conn.execute('''SELECT image_url, alt_text, caption, is_primary
-                FROM public.bpg_catalog_product_images WHERE product_id=%s
-                ORDER BY is_primary DESC, sort_order, image_id''', (row['product_id'],)).fetchall()
-            result['images'] = images
-            return result
+            row = conn.execute(f'''WITH selected AS ({PRODUCT_SELECT} AND g.code=%s AND p.code=%s)
+                SELECT selected.*, COALESCE((
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'image_url', gallery.image_url, 'alt_text', gallery.alt_text,
+                        'caption', gallery.caption, 'is_primary', gallery.is_primary
+                    ) ORDER BY gallery.is_primary DESC, gallery.sort_order, gallery.image_id)
+                    FROM public.bpg_catalog_product_images gallery
+                    WHERE gallery.product_id=selected.product_id
+                ), '[]'::jsonb) AS images
+                FROM selected''', (game_code, product_code)).fetchone()
+        if not row or self._sold_product_ids(row['product_id']):
+            raise CatalogNotFound()
+        result = product(row)
+        result['images'] = row['images']
+        return result

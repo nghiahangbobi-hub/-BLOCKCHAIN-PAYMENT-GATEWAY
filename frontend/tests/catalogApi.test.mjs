@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCatalogApi, mapProduct } from '../src/integrations/api/catalogApi.js'
-import { createCatalogResource } from '../src/features/catalog/model/catalogResource.js'
+import { createCatalogResource, createGameDirectory } from '../src/features/catalog/model/catalogResource.js'
 import { catalogLink, catalogRequest } from '../src/features/catalog/model/catalog.js'
 
 const product = { product_id: 'id', code: 'DEMO', name: 'Demo', description: 'Description',
@@ -88,4 +88,37 @@ test('empty, retry, missing selection and direct detail states', async () => {
   api.products = () => pending.promise
   const read = resource.load(request()); resource.cancel(); pending.resolve({ items: [], total: 0 }); await read
   assert.equal(resource.getSnapshot().status, 'loading')
+})
+
+test('game directory shares an in-flight request, expires, and supports an explicit retry', async () => {
+  let time = 0, calls = 0, fail = false
+  const api = { async games() {
+    calls++
+    if (fail) throw Error('unavailable')
+    return [{ id: 'tft' }]
+  } }
+  const read = createGameDirectory(api, { ttl: 100, now: () => time })
+  const first = read()
+  assert.equal(first, read())
+  await first
+  await read()
+  assert.equal(calls, 1)
+  time = 101
+  await read()
+  assert.equal(calls, 2)
+  fail = true
+  await assert.rejects(read(true), /unavailable/)
+  fail = false
+  await read()
+  assert.equal(calls, 4)
+})
+
+test('detail loads independently of the game directory', async () => {
+  const resource = createCatalogResource({
+    async games() { assert.fail('Detail must not fetch games') },
+    async detail() { return { code: 'DEMO', gameId: 'tft' } },
+  })
+  await resource.load({ ...request(), page: 'product', code: 'DEMO' })
+  assert.equal(resource.getSnapshot().status, 'ready')
+  assert.equal(resource.getSnapshot().product.code, 'DEMO')
 })

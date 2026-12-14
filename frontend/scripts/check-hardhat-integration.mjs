@@ -141,7 +141,7 @@ try {
 
   stage = 'customer approve and pay'
   await open(buyer.page, invoiceHash('customer', id))
-  await buyer.page.getByRole('button', { name: 'Cho phép sử dụng MyUSD', exact: true }).click()
+  await buyer.page.getByRole('button', { name: /^Cấp quyền .+ MyUSD$/ }).click()
   await buyer.page.getByRole('button', { name: 'Xác nhận trong MetaMask', exact: true }).click()
   await idle(buyer.page)
   assert.equal((await gateway.getInvoice(id)).status, 0n)
