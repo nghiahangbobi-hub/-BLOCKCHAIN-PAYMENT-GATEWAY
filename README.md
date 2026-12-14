@@ -460,7 +460,7 @@ Theo [TEAMWORK.md](TEAMWORK.md), nguồn phân công ngày 05/12/2026; chưa xá
 | Nguyễn Hữu Nhiệm | EPIC-01 — Smart Contract & Payment Core |
 | Điền Quốc Huy | EPIC-02 — MyUSD ERC-20 và Loyalty NFT |
 | Trần Hồng Phúc | EPIC-03 — Frontend DApp & Web3 Integration |
-| Tài khoản `23520523` | EPIC-04 — IPFS Storage & Access Control; chưa có họ tên xác nhận trong bàn giao |
+| Lê Ngô Minh Hoàng | EPIC-04 — IPFS Storage & Access Control |
 | Chưa có phân công cá nhân xác nhận | EPIC-05 — Integration, Security & Testing; EPIC-06 — Documentation, Presentation & Demo |
 
 <a id="tai-lieu"></a>
