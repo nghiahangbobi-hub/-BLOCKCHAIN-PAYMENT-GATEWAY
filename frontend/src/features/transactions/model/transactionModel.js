@@ -3,6 +3,7 @@ import { getAddress } from 'ethers'
 
 export function displayError(error) {
   const known = {
+    origin_not_allowed: 'Địa chỉ web không khớp cấu hình đăng nhập ví. Hãy mở đúng địa chỉ GameVault được cấu hình cho SIWE.',
     session_expired: 'Phiên đăng nhập đã hết hạn. Hãy ký đăng nhập lại.',
     wallet_changed: 'Ví hoặc mạng đã thay đổi. Kết nối lại với tài khoản đang chọn trong MetaMask.',
     rpc_timeout: 'Mạng blockchain phản hồi quá chậm. Hãy kiểm tra lại trạng thái.',
@@ -57,6 +58,8 @@ export function recoveryState(reference, attempt) {
 }
 
 export function showRecovery(reference, unresolved = [], attempt, route) {
+  if (attempt?.status === 'Success' && (!reference || reference.attemptId === attempt.attempt_id)
+    && unresolved.every(row => row.attempt_id === attempt.attempt_id)) return false
   if (reference || unresolved.length) return true
   if (!attempt || attempt.status === 'Success'
     || (attempt.status === 'Rejected' && attempt.error_category === 'create_cancelled_before_hash')) return false

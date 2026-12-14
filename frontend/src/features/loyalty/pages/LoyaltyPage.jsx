@@ -16,7 +16,7 @@ export default function LoyaltyPage() {
   useEffect(() => { if (wallet && !busy && !nfts && !message) void readNfts() }, [wallet, busy, nfts, message, readNfts])
   return <div className="marketplace loyalty-page">
     <Heading title="Loyalty NFT & VIP" subtitle="Hạng thành viên và mức giảm giá được xác định từ NFT trên Blockchain." />
-    <div className="marketplace-actions"><a className="button button--neutral" href="#/customer/account">Về tài khoản</a><a className="button button--neutral" href="#/customer/catalog">Khám phá tài khoản</a><Button variant="subtle" disabled={busy || !wallet} onClick={readNfts}>Đọc lại NFT / hạng</Button></div>
+    <div className="marketplace-actions"><a className="button button--neutral" href="#/customer/account">Về tài khoản</a><a className="button button--neutral" href="#/customer/catalog">Khám phá tài khoản</a>{(failed || missingDetails) && <Button variant="subtle" disabled={busy || !wallet} onClick={readNfts}>Đọc lại NFT / hạng</Button>}</div>
     {!wallet ? <Card className="stack"><h2>Kết nối ví để xem NFT</h2><p className="muted">Số NFT và ưu đãi được đọc từ ví bạn đang sử dụng.</p><a className="button button--neutral" href="#/customer/account">Mở tài khoản ví</a></Card>
       : failed || !nfts ? <StatusPanel label="NFT" tone={busy ? 'pending' : 'error'}
           title={busy ? 'Đang đọc NFT và hạng…' : 'Chưa tải được NFT'}>

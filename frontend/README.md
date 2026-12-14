@@ -18,6 +18,10 @@ node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 Vite chuyển `/api/*` tới backend `http://127.0.0.1:8000`, bỏ prefix `/api`.
+Mở `http://127.0.0.1:5173` với `SIWE_ORIGIN` backend cùng giá trị. Dev server
+mặc định dùng cổng cố định; truy cập trang qua `localhost` được chuyển về `127.0.0.1`
+để tránh lỗi `/auth/challenge` 403. Hardhat dùng `127.0.0.1:5175` và SIWE tương ứng.
+Không đổi Origin header hoặc mở rộng allowlist để bỏ qua kiểm tra SIWE.
 Production cần reverse proxy cùng origin tương đương để giữ cookie xác thực.
 Ứng dụng đóng gói manifest public EPIC-01 trong `contracts/ignition/deployments/`;
 RPC riêng, DB credentials và khóa bí mật không đưa vào frontend.
@@ -86,7 +90,7 @@ Tests và scripts đã dùng các đường dẫn mới; không giữ lớp expo
 
 Customer mở chi tiết acc → xác nhận đặt mua → yêu cầu Pending. Merchant vào **Yêu cầu mua**
 để từ chối hoặc duyệt giữ chỗ và tạo bản nháp. Merchant xem bản nháp cố định rồi chủ động
-**Ký và tạo hóa đơn**. Customer tải lại đơn hàng và mở Checkout từ invoice đã xác minh.
+**Ký và tạo hóa đơn**. Đơn hàng Customer tự cập nhật để mở Checkout từ invoice đã xác minh.
 Đặt mua/duyệt không chuyển MyUSD; Customer chỉ hủy yêu cầu Pending.
 
 Lớp `marketplaceApi.js` dùng SIWE cookie và đọc lỗi E1, kể cả dạng FastAPI `detail.error`.
@@ -115,11 +119,37 @@ Quote thay đổi buộc đọc và xác nhận lại. Paid trên chain được
 Receipt: Order chỉ đổi theo proof đã lưu; ví trả khác giữ PAYMENT_REVIEW/reservation.
 Không tải tài liệu riêng tư cho Customer trước khi backend đã đối soát đúng payer.
 
-Receipt có nút đọc lại/thử tạo lại qua API EPIC-04 hiện có; các nút này không gửi token.
+Receipt tự kiểm tra khi đang chuẩn bị; lỗi có thể thử tạo lại qua API EPIC-04 hiện có, không gửi token.
 Lỗi Receipt không chặn owner withdraw invoice Paid. Lịch sử lấy số tiền đã trả; ví và
 NFT/VIP đọc từ chain. Dashboard tổng hợp danh sách invoice qua app đầy đủ, kiểm lại chain,
 chỉ cộng thực thu còn Paid vào khoản có thể rút. Không dùng giá catalog hoặc quote mới
-để tính lại lịch sử. Hạn mức/thu hồi allowance riêng và CRUD catalog chưa được thêm.
+để tính lại lịch sử. Customer có thể đặt hạn mức MyUSD hữu hạn tại trang tài khoản;
+hạn mức mới thay thế số còn lại. Chưa có chức năng thu hồi allowance riêng hoặc CRUD catalog.
+
+### Tự cập nhật và popup thao tác
+
+- Các thao tác đặt mua, duyệt/từ chối/hủy, tạo hóa đơn, approve/pay/withdraw và đặt
+  hạn mức dùng chung workflow. Hoàn tất thao tác sẽ đọc lại dữ liệu liên quan;
+  màn tạo kiểm tra Order mới nhất trước khi chuẩn bị create để tránh gửi trùng từ bản nháp cũ.
+- Không còn card trạng thái giao dịch hoặc nút tải lại trong luồng bình thường.
+  Popup hiển thị bước chuẩn bị, chờ ký MetaMask, xác minh và cập nhật dữ liệu.
+  Merchant dùng mascot Tí Nị; Customer dùng hình TFT/GTA theo đơn đang thao tác.
+  Trang tài khoản không có ngữ cảnh game dùng nhãn GameVault.
+- Tham chiếu giao dịch đang chờ được kiểm tra nền mỗi 4 giây khi trang đang hiển thị.
+  Đây là nhịp kiểm tra UI, không thay thế chính sách confirmation của backend/chain.
+  Chỉ đọc/gắn lại hash và reconcile; không tự gửi lại create/approve/pay/withdraw.
+  Thành công đóng popup. Chờ xác minh có thể ẩn popup và tiếp tục xem trang;
+  trang tài khoản có nút mở lại yêu cầu chưa hoàn tất.
+- Lỗi giữ nguyên tham chiếu cần phục hồi và cung cấp thao tác thử xác minh trong popup.
+  Hủy create trước hash vẫn phải được backend kiểm tra. Không xóa tham chiếu đã có
+  thể broadcast chỉ vì timeout hoặc HTTP conflict. Một prepare bị từ chối dứt khoát
+  trước khi mở signer không được giữ thành giao dịch giả đang chờ.
+- Đổi ví/hết SIWE loại dữ liệu đến muộn. Metadata NFT không giữ popup thanh toán mở;
+  số dư/NFT count đọc lại từ chain, chi tiết NFT đọc riêng ở trang NFT.
+- `node scripts/check-workflow-ui.mjs` kiểm các trang/store FE thật với API/ví kiểm thử;
+  `node scripts/check-phase45-ui.mjs` kiểm trạng thái và responsive. Cần Playwright
+  đã cài và biến `PLAYWRIGHT_MODULE` nếu package nằm ngoài frontend. Các script này
+  không kiểm thử SIWE/MetaMask/Sepolia thật và không dùng DB thật.
 
 `node scripts/check-marketplace-payment-ui.mjs` là browser test opt-in cho stack dùng
 riêng: các biến opt-in ở trên, thêm `MARKETPLACE_TEST_MANIFEST` trỏ tới manifest local.

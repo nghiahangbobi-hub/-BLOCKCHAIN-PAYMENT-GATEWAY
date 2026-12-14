@@ -2,7 +2,7 @@ import MarketplaceDetailPage from '../../src/features/marketplace/pages/Marketpl
 import MarketplaceListPage from '../../src/features/marketplace/pages/MarketplaceListPage.jsx'
 // Browser-only visual fixture. Never imported by the application entry point.
 // It supplies a test context, not SIWE/payment verification or a live demo mode.
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { WalletSessionContext } from '../../src/app/providers/WalletSessionContext.js'
 import { useRoute } from '../../src/app/routes/useRoute.js'
@@ -13,7 +13,6 @@ import InvoiceListPage from '../../src/features/invoices/pages/InvoiceListPage.j
 import InvoiceDetailPage from '../../src/features/invoices/pages/InvoiceDetailPage.jsx'
 import OrderCheckoutPage from '../../src/features/marketplace/pages/OrderCheckoutPage.jsx'
 import CatalogPage from '../../src/features/catalog/pages/CatalogPage.jsx'
-import RecoveryCard from '../../src/features/transactions/components/RecoveryCard.jsx'
 import { displayError } from '../../src/features/transactions/model/transactionModel.js'
 import { manifest } from '../../src/integrations/web3/liveApi.js'
 import '../../src/index.css'
@@ -27,6 +26,8 @@ const merchant = '0x' + '11'.repeat(20), customer = '0x' + '22'.repeat(20)
 window.__reviewActions = []
 export default function Fixture() {
   const route = useRoute(), scenario = new URLSearchParams(window.location.search).get('scenario') ?? 'standard'
+  const [dismissed, setDismissed] = useState(false)
+  const [workflowHidden, setWorkflowHidden] = useState(false)
   const payment = useMemo(() => {
     const wallet = { address: route.role === 'merchant' ? merchant : customer, ethWei: '1000000000000000000' }
     const invoice = { invoiceId: '7', orderId: uuid(1), merchant, customer, status: 'Paid', originalAmount: '120.00', paidAmount: '120.00', discountAmount: '0.00' }
@@ -37,7 +38,7 @@ export default function Fixture() {
     const problem = ['invoice_not_found', 'rpc_timeout', 'quote_changed'].includes(scenario)
     const authIssue = ['session_expired', 'network_mismatch', 'missing_wallet', 'wallet_changed', 'ACTION_REJECTED'].includes(scenario)
     const issue = authIssue ? { code: scenario, activity: 'wallet' } : problem ? { code: scenario, invoiceId: '7', activity: 'invoice' } : null
-    const attemptStatus = { pending: 'Pending', unknown: 'Unknown', failed: 'Failed', rejected: 'Unknown' }[scenario]
+    const attemptStatus = { success: 'Success', pending: 'Pending', unknown: 'Unknown', failed: 'Failed', rejected: 'Unknown' }[scenario]
     const attempt = attemptStatus && { invoice_id: '7', operation: 'pay', status: attemptStatus, attempt_id: uuid(5) }
     const reference = attempt && scenario !== 'failed' ? { attemptId: uuid(5), operation: 'pay', invoiceId: '7',
       phase: scenario === 'rejected' ? 'wallet_rejected' : 'sent' } : null
@@ -47,11 +48,20 @@ export default function Fixture() {
     const [count, discountBps] = counts[scenario] ?? counts.standard
     const action = name => async () => { window.__reviewActions.push(name) }
     const disconnected = ['disconnected', 'network_mismatch', 'wallet_changed', 'missing_wallet'].includes(scenario)
+    const flowError = { unknown: 'rpc_timeout', failed: 'transaction_failed', rejected: 'ACTION_REJECTED' }[scenario]
+    const workflow = flowError || ['pending', 'workflow-tft', 'workflow-gta', 'workflow-wallet'].includes(scenario)
+      ? { id: 1, kind: route.role === 'merchant' ? 'create' : 'pay', state: flowError ? 'error' : 'pending',
+        phase: scenario === 'workflow-wallet' ? 'wallet' : 'verifying', error: flowError,
+        game: scenario === 'workflow-gta' ? 'gta6' : 'tft' } : null
     return { wallet: disconnected ? null : wallet, authenticated: !disconnected && !authIssue,
       busy: scenario === 'loading', message: scenario === 'nft-error' ? 'Chưa tải được NFT.' : issue ? displayError(issue) : null, issue,
       assets: { myusd: '47100', ethWei: '9990000000000000000', allowance: '0', nftCount: count },
       nfts: ['loading', 'nft-error', 'disconnected'].includes(scenario) ? null : { count, discountBps, tokens: scenario === 'metadata' ? [{ id: '1', uri: null }] : [] },
       invoices: [{ index, chain_observation: { status: 'Paid' }, invoice }], merchantLoaded: true, unresolved: [], reference,
+      sessionNotice: scenario === 'session_expired' && !dismissed ? { id: 1, reason: 'expired' } : null,
+      dismissSessionNotice: () => setDismissed(true),
+      workflow, workflowHidden, dismissWorkflow: () => setWorkflowHidden(true), showWorkflow: () => setWorkflowHidden(false),
+      perform: async action => action(),
       attempt, recover: action('recover'),
       view: problem && !unpaid ? null : { state: 'consistent', invoice,
         balance: scenario === 'insufficient' ? 1000n : 20000n, allowance: scenario === 'approve' ? 0n : 12000n,
@@ -63,11 +73,11 @@ export default function Fixture() {
       readInvoice: action('readInvoice'), clearInvoice: action('clearInvoice'), connect: action('connect'), authenticate: action('authenticate'),
       logout: action('logout'), checkSession: action('checkSession'), clearLocalSession: action('clearLocalSession'), transact: action('transact'),
     }
-  }, [route.role, scenario])
+  }, [route.role, scenario, dismissed, workflowHidden])
   const page = route.page === 'request-detail' ? <MarketplaceDetailPage route={route} />
     : route.page === 'orders' ? <MarketplaceListPage route={route} />
     : route.page === 'catalog' ? <CatalogPage route={route} /> : route.page === 'loyalty' ? <LoyaltyPage /> : route.page === 'account' ? <AccountPage role={route.role} />
     : route.page === 'invoices' ? <InvoiceListPage /> : route.page === 'detail' ? <InvoiceDetailPage route={route} /> : <OrderCheckoutPage route={route} />
-  return <WalletSessionContext value={payment}><SiteLayout route={route}>{page}<RecoveryCard payment={payment} role={route.role} route={route} /></SiteLayout></WalletSessionContext>
+  return <WalletSessionContext value={payment}><SiteLayout route={route}>{page}</SiteLayout></WalletSessionContext>
 }
 createRoot(document.getElementById('root')).render(<Fixture />)

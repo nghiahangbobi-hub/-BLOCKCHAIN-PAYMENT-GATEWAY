@@ -5,6 +5,7 @@ import { getDocument, getPublicMerchantProfile, invoiceDocumentPath, putDocument
 import { createMarketplaceApi } from '../../../integrations/api/marketplaceApi.js'
 import { useMarketplace } from '../../marketplace/model/useMarketplace.js'
 import ReceiptStatus from './ReceiptStatus.jsx'
+import { usePayment } from '../../../app/providers/usePayment.js'
 
 function errorText(error, missing) {
   if (error.status === 403) return 'Ví hiện tại không có quyền xem tài liệu này. Hãy đăng nhập lại bằng đúng ví.'
@@ -49,6 +50,7 @@ export function PublicMerchantProfile({ merchant }) {
 }
 
 export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, autoUpload = false, compact = false }) {
+  const { perform } = usePayment()
   const path = invoiceDocumentPath(invoice)
   const { result, reload } = useDocument(readPrivate, path)
   const [uploadRevision, setUploadRevision] = useState(autoUpload ? 1 : 0)
@@ -57,15 +59,22 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
     if (!canUpload || !uploadRevision) return
     const controller = new AbortController()
     const { signal } = controller
-    readPrivate(wallet => putDocument(path, wallet, signal)).then(data => {
-      if (signal.aborted || !data) return
+    const upload = () => readPrivate(wallet => putDocument(path, wallet, signal))
+    const request = perform && uploadRevision > (autoUpload ? 1 : 0)
+      ? perform(upload, { label: 'Đang lưu hóa đơn điện tử' }) : upload()
+    request.then(data => {
+      if (signal.aborted) return
+      if (!data) {
+        setUploadResult({ revision: uploadRevision, error: { code: 'workflow_busy' } })
+        return
+      }
       setUploadResult({ revision: uploadRevision, data })
       reload()
     }).catch(error => {
       if (!signal.aborted) setUploadResult({ revision: uploadRevision, error })
     })
     return () => controller.abort()
-  }, [canUpload, path, readPrivate, reload, uploadRevision])
+  }, [canUpload, path, readPrivate, reload, uploadRevision, autoUpload, perform])
 
   const latestUpload = uploadResult?.revision === uploadRevision ? uploadResult : null
   const uploading = canUpload && uploadRevision > 0 && !latestUpload
@@ -100,7 +109,7 @@ export function InvoiceDocuments({ invoice, readPrivate, canUpload = false, auto
         {mayUpload && <Button onClick={() => setUploadRevision(value => value + 1)}>
           {latestUpload?.error ? 'Thử tải lên lại' : 'Tải lên hóa đơn JSON'}
         </Button>}
-        <Button variant="neutral" disabled={!result || uploading} onClick={reload}>Đọc lại hóa đơn JSON</Button>
+        {result?.error && <Button variant="neutral" disabled={uploading} onClick={reload}>Thử đọc hóa đơn lại</Button>}
       </div>
     </section>
   </Card>
@@ -132,12 +141,12 @@ export function PaidInvoiceHistory({ readPrivate }) {
     const byInvoice = products.current?.invoiceKeys === invoiceKeys ? products.current.byInvoice : null
     return rows.map(row => ({ ...row, product: byInvoice?.get(historyKey(row)) }))
   }, [])
-  const { data, error, status, refreshing, reload } = useMarketplace('paid-invoice-history', read)
+  const { data, error, status, reload } = useMarketplace('paid-invoice-history', read)
   const [selected, setSelected] = useState(null)
   const rows = data ?? []
   const refresh = () => { products.current = null; void reload() }
   return <div className="stack">
-    <div className="actions"><Button variant="neutral" disabled={status === 'loading' || refreshing} onClick={refresh}>Làm mới lịch sử</Button></div>
+    {error && <div className="actions"><Button variant="neutral" onClick={refresh}>Thử tải lịch sử lại</Button></div>}
     {status === 'loading' && <Card><p role="status">Đang tải lịch sử…</p></Card>}
     {error && <StatusPanel label="Lịch sử" title="Chưa tải được lịch sử hóa đơn">
       {errorText(error, 'Không tìm thấy lịch sử hóa đơn.')}
@@ -168,6 +177,7 @@ export function PaidInvoiceHistory({ readPrivate }) {
 }
 
 function MerchantProfileForm({ wallet, path, record, withSession }) {
+  const { perform } = usePayment()
   const [form, setForm] = useState(() => ({
     store_name: record?.document.store_name ?? '',
     identification: record?.document.identification ?? '',
@@ -192,7 +202,8 @@ function MerchantProfileForm({ wallet, path, record, withSession }) {
     pending.current = controller
     setStatus({ busy: true })
     try {
-      const response = await withSession(address => putDocument(path, address, controller.signal, form))
+      const save = () => withSession(address => putDocument(path, address, controller.signal, form))
+      const response = await (perform ? perform(save, { label: 'Đang lưu hồ sơ cửa hàng' }) : save())
       if (!controller.signal.aborted && response) {
         setSaved(response)
         setStatus({ ok: true })

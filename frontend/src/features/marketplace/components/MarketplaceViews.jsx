@@ -2,7 +2,6 @@ import StatusPanel from '../../../shared/ui/StatusPanel.jsx'
 import { marketplaceMessage } from '../../../integrations/api/marketplaceApi.js'
 import { useEffect, useState } from 'react'
 import { usePayment } from '../../../app/providers/usePayment.js'
-import WalletChangeNotice from '../../../app/layouts/WalletChangeNotice.jsx'
 import { Button, Card, KeyValue, Modal } from '../../../shared/ui/index.jsx'
 import CatalogImage from '../../catalog/components/CatalogImage.jsx'
 import { createCatalogApi } from '../../../integrations/api/catalogApi.js'
@@ -17,7 +16,6 @@ export function SignInDialog({ onClose }) {
         : <Button disabled={payment.busy} onClick={payment.connect}>Kết nối MetaMask</Button>}</div>
     <div className="marketplace-auth-step"><strong>2. Ký xác thực chủ ví (SIWE)</strong><p className="muted">Chỉ ký khi ví và mạng đúng với tài khoản bạn muốn sử dụng.</p></div>
     <p className="muted">Không mất phí gas, không cấp quyền token và không chuyển tiền khi ký đăng nhập.</p>
-    <WalletChangeNotice change={payment.walletChange} address={payment.wallet?.address} />
     {payment.message && ['wallet', 'session'].includes(payment.issue?.activity) &&
       <StatusPanel inline label="Xác thực" tone="warning" title="Chưa đăng nhập được">{payment.message}</StatusPanel>}
     <div className="marketplace-actions"><Button variant="neutral" onClick={onClose}>Để sau</Button>
@@ -41,7 +39,7 @@ export function ResourceState({ resource, children }) {
     const denied = resource.error?.status === 403
     const missing = resource.error?.status === 404 || resource.error?.code === 'invalid_request'
     return <StatusPanel label="Đơn hàng" title={denied ? 'Ví không có quyền truy cập' : missing ? 'Không tìm thấy đơn hàng' : 'Chưa tải được dữ liệu'}
-      actions={<Button onClick={resource.reload}>Tải lại trạng thái</Button>}>
+      actions={<Button onClick={resource.reload}>Thử tải lại</Button>}>
       {denied ? 'Chọn đúng tài khoản trong MetaMask và đăng nhập lại.' : missing ? 'Kiểm tra lại liên kết hoặc trở về danh sách.' : marketplaceMessage(resource.error)}
     </StatusPanel>
   }

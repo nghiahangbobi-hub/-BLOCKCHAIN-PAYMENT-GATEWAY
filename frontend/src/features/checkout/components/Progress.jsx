@@ -1,12 +1,5 @@
 import { Card } from '../../../shared/ui/index.jsx'
-import cape from '../../../assets/customer/pengu-cape.svg'
-import feet from '../../../assets/customer/pengu-feet.svg'
-import body from '../../../assets/customer/pengu-body.svg'
-import crown from '../../../assets/customer/pengu-crown.svg'
-
-function Pengu() {
-  return <div className="checkout-pengu" aria-hidden="true"><img className="cape" src={cape} alt="" /><img className="feet" src={feet} alt="" /><img className="body" src={body} alt="" /><img className="crown" src={crown} alt="" /></div>
-}
+import Pengu from '../../../shared/ui/PenguMascot.jsx'
 
 export default function Progress({ step, complete = false, guidance, compact = false }) {
   if (compact) return <Card className="checkout-progress--compact">

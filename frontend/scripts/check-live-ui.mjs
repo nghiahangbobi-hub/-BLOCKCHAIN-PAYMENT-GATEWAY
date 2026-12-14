@@ -232,7 +232,7 @@ try {
   assert.equal(allowanceWrites,0)
   allowanceEditing=true
   await confirmAllowance.getByRole('button',{name:'Xác nhận trong MetaMask',exact:true}).click()
-  await page.getByRole('button',{name:'Kiểm tra lại giao dịch cấp quyền',exact:true}).click()
+  await page.getByText('Giao dịch cấp quyền đã xác nhận',{exact:true}).waitFor()
   allowanceEditing=false
   await page.getByText('Giao dịch cấp quyền đã xác nhận',{exact:true}).waitFor()
   await page.getByText('500.00 MyUSD',{exact:true}).waitFor()
@@ -277,26 +277,29 @@ try {
   assert.equal(await page.getByRole('button',{name:/Thanh toán .* MyUSD/}).count(),0)
   nftCount=1n
   await go('#/customer/nft')
-  await page.getByRole('button',{name:'Đọc lại NFT / hạng',exact:true}).click();await idle()
+  await idle()
   await page.locator('details.loyalty-tokens > summary').click()
   await page.getByRole('heading',{name:'NFT #1',exact:true}).waitFor()
   nftCount=0n
   unresolved=[{attempt_id:'00000000-0000-4000-8000-000000000001',draft_id:null,invoice_id:'1',chain_id:manifest.chainId,
     gateway_address:manifest.contracts.PaymentGateway.address.toLowerCase(),wallet_address:wallet,operation:'pay',status:'Unknown',tx_hash:hash}]
   await go('#/customer/checkout?invoice=1')
-  await page.getByRole('button',{name:'Chọn lần thử',exact:true}).click()
-  await page.getByText('Đã chọn Thanh toán · Hóa đơn #1.',{exact:false}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'Đã chọn lần thử',exact:true}).getAttribute('aria-pressed'),'true')
-  await page.getByRole('button',{name:'Kiểm tra lại · không gửi giao dịch',exact:true}).click();await idle()
+  await page.getByRole('dialog',{name:'Đang xác minh giao dịch',exact:true}).waitFor({timeout:15000})
+  assert.equal(await page.locator('.transaction-feedback').count(),0)
   assert.ok(recoveries>0);assert.equal(sends,0)
   await page.reload();await idle()
-  await page.getByRole('button',{name:'Đã chọn lần thử',exact:true}).waitFor()
+  await page.getByRole('dialog',{name:'Đang xác minh giao dịch',exact:true}).waitFor({timeout:15000})
   assert.equal(sends,0)
   const signaturesBeforeSwitch=signedMessages
   activeWallet=other
   await page.evaluate(()=>window.changeLiveWallet())
-  await page.getByRole('heading',{name:'Đã đổi ví',exact:true}).waitFor()
+  await page.getByRole('heading',{name:'Bạn đã đổi tài khoản ví',exact:true}).waitFor()
   await page.locator('.wallet-change-notice').getByText(other,{exact:true}).waitFor()
+  await page.getByRole('button',{name:'Đến tài khoản',exact:true}).click()
+  await page.getByRole('heading',{name:'Tài khoản của tôi',exact:true}).waitFor()
+  assert.equal(await page.getByRole('dialog').count(),0)
+  await page.reload();await idle()
+  assert.equal(await page.getByRole('dialog').count(),0)
   assert.equal(signedMessages,signaturesBeforeSwitch)
   assert.equal(await page.getByRole('button',{name:'Chọn lần thử',exact:true}).count(),0)
   assert.equal(await page.getByRole('button',{name:'Cấp quyền 29.00 MyUSD',exact:true}).count(),0)

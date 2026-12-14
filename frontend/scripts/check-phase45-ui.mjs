@@ -155,13 +155,20 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__reviewActions), []); pass('M08 accessible confirmation: Escape restores focus, cancel never transacts')
   await goto(`/merchant/detail?${identity}&order=${uuid(2)}`); await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).waitFor(); pass('M07 explicit Order entry has the same product context')
   await goto(`/merchant/detail?${identity}`, 'manual'); await page.getByRole('heading', { name: 'Hóa đơn thủ công', exact: true }).waitFor(); assert.equal(await page.getByRole('heading', { name: 'Cánh cụt hoàng gia', exact: true }).count(), 0); pass('M07 manual invoice with colliding request UUID retains its own draft')
-  await goto(`/merchant/detail?${identity}`, 'mapping-error'); await page.getByRole('button', { name: 'Tải lại trạng thái', exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Rút tiền', exact: true }).isEnabled(), true); pass('M07 mapping service failure is visible, independent of verified settlement')
-  for (const scenario of ['standard', 'reward-error', 'reward-pending', 'review']) {
+  await goto(`/merchant/detail?${identity}`, 'mapping-error'); await page.getByRole('button', { name: 'Thử tải lại', exact: true }).waitFor(); assert.equal(await page.getByRole('button', { name: 'Rút tiền', exact: true }).isEnabled(), true); pass('M07 mapping service failure is visible, independent of verified settlement')
+  for (const scenario of ['standard', 'success', 'reward-error', 'reward-pending', 'review']) {
     await goto(`/customer/checkout?${identity}&order=${uuid(2)}`, scenario)
     await page.getByRole('heading', { name: scenario === 'review' ? 'Cần kiểm tra thanh toán' : 'Thanh toán thành công', exact: true }).waitFor()
-    if (scenario !== 'review') await page.getByText(scenario === 'standard' ? 'Đã nhận 1 NFT · #7' : scenario === 'reward-pending' ? 'Đang đọc kết quả NFT thưởng…' : 'Chưa xác minh được NFT thưởng. Đọc lại trạng thái; không thanh toán lại.', { exact: true }).waitFor()
+    if (scenario !== 'review') await page.getByText(['standard', 'success'].includes(scenario) ? 'Đã nhận 1 NFT · #7' : scenario === 'reward-pending' ? 'Đang đọc kết quả NFT thưởng…' : 'Chưa xác minh được NFT thưởng. Đọc lại trạng thái; không thanh toán lại.', { exact: true }).waitFor()
     else assert.equal(await page.getByText('Đã nhận 1 NFT · #7', { exact: true }).count(), 0)
     assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0)
+    assert.equal(await page.locator('.transaction-feedback').count(), 0)
+    assert.equal(await page.getByRole('heading', { name: 'Trạng thái giao dịch', exact: true }).count(), 0)
+    if (scenario === 'success') {
+      await page.reload()
+      await page.getByRole('heading', { name: 'Thanh toán thành công', exact: true }).waitFor()
+      assert.equal(await page.locator('.transaction-feedback').count(), 0)
+    }
     pass(`C08 ${scenario}: payment outcome, per-invoice NFT evidence, no second payment action`)
   }
   for (const [scenario, text] of Object.entries({
@@ -170,10 +177,56 @@ try {
   })) {
     await goto('/customer/account', scenario)
     await page.getByRole('heading', { name: text, exact: true }).waitFor()
-    assert.equal(await page.locator('.wallet-feedback').count(), 1)
+    assert.equal(await page.locator(scenario === 'session_expired' ? 'dialog.wallet-change-notice' : '.wallet-feedback').count(), 1)
+    if (scenario === 'session_expired') {
+      await page.getByRole('button', { name: 'Đến tài khoản', exact: true }).click()
+      assert.equal(await page.getByRole('dialog').count(), 0)
+    }
     assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
     pass(`Wallet ${scenario} shows one message and does not request a signature`)
   }
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 1040 })
+    for (const role of ['customer', 'merchant']) {
+      await page.goto('about:blank')
+      await goto(`/${role}/account`, 'session_expired')
+      const dialog = page.getByRole('dialog', { name: 'Phiên đăng nhập đã hết hạn', exact: true })
+      await dialog.waitFor()
+      const box = await dialog.boundingBox()
+      assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 1040)
+      await page.screenshot({ path: resolve(output, `session-popup-${role}-${width}.png`), fullPage: true })
+      await dialog.getByRole('button', { name: 'Đến tài khoản', exact: true }).click()
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      assert.equal(new URL(page.url()).hash, `#/${role}/account`)
+      assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
+      pass(`${role} expiry popup fits ${width}px, closes and navigates without signing`)
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1040 })
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 1040 })
+    for (const [role, scenario] of [['merchant', 'workflow-tft'], ['customer', 'workflow-tft'], ['customer', 'workflow-gta']]) {
+      await page.goto('about:blank')
+      await goto(`/${role}/account`, scenario)
+      const dialog = page.getByRole('dialog', { name: 'Đang xác minh giao dịch', exact: true })
+      await dialog.waitFor()
+      if (role === 'merchant') assert.equal(await dialog.getByRole('img', { name: 'Tí Nị đồng hành cùng người bán' }).count(), 1)
+      else await dialog.getByRole('img', { name: scenario === 'workflow-gta' ? 'Đang xử lý tài khoản GTA 6' : 'Đang xử lý tài khoản TFT' }).waitFor()
+      const box = await dialog.boundingBox()
+      assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 1040)
+      assert.equal(await page.locator('.transaction-feedback').count(), 0)
+      await page.screenshot({ path: resolve(output, `${role}-${scenario}-${width}.png`), fullPage: true })
+      await dialog.getByRole('button', { name: 'Tiếp tục xem trang', exact: true }).click()
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      await page.getByRole('button', { name: 'Tiếp tục xử lý yêu cầu', exact: true }).click()
+      await dialog.waitFor()
+      await page.keyboard.press('Escape')
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
+      pass(`${role} ${scenario} fits ${width}px, preserves themed artwork and dismiss/reopen without sending`)
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1040 })
   await goto('/customer/nft', 'metadata')
   await page.getByRole('heading', { name: 'Chưa tải được thông tin của một số NFT' }).waitFor()
   await page.getByText('1 NFT sở hữu', { exact: true }).waitFor()
@@ -222,13 +275,13 @@ try {
   pass('PDF actions unlock only after canonical receipt metadata; retry sends one document request and no payment')
   for (const [scenario, title] of Object.entries({
     invoice_not_found: 'Không tìm thấy hóa đơn', rpc_timeout: 'Chưa đọc được blockchain',
-    pending: 'Đang chờ xác minh giao dịch', unknown: 'Chưa xác định được kết quả',
-    failed: 'Giao dịch không thành công', rejected: 'Ví đã từ chối ký, cần kiểm tra lại trạng thái',
+    pending: 'Đang xác minh giao dịch', unknown: 'Chưa hoàn tất yêu cầu',
+    failed: 'Chưa hoàn tất yêu cầu', rejected: 'Bạn đã từ chối ký',
     quote_changed: 'Số tiền đã thay đổi', withdrawn: 'Thanh toán thành công',
   })) {
     await goto(checkout, scenario)
     await page.getByRole('heading', { name: title, exact: true }).waitFor()
-    await page.getByRole('heading', { name: 'Kiểm tra và thanh toán', exact: true }).or(page.getByRole('heading', { name: 'Thanh toán hóa đơn', exact: true })).waitFor()
+    await page.getByRole('heading', { name: 'Kiểm tra và thanh toán', exact: true, includeHidden: true }).or(page.getByRole('heading', { name: 'Thanh toán hóa đơn', exact: true, includeHidden: true })).waitFor()
     await page.getByText('Đang tải yêu cầu và đơn hàng…').waitFor({ state: 'hidden' })
     if (scenario !== 'quote_changed') assert.equal(await page.getByRole('button', { name: /^(Thanh toán |Cấp quyền )/ }).count(), 0, scenario)
     if (scenario === 'invoice_not_found') {
@@ -237,7 +290,7 @@ try {
     }
     if (scenario === 'withdrawn') await page.getByText('Người bán đã rút tiền').waitFor()
     if (scenario === 'unknown') {
-      await page.getByRole('button', { name: 'Kiểm tra lại · không gửi giao dịch' }).click()
+      await page.getByRole('button', { name: 'Thử xác minh lại' }).click()
       assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['recover'])
     } else assert.deepEqual(await page.evaluate(() => window.__reviewActions), [])
     pass(`Customer checkout ${scenario} preserves transaction boundaries`)
@@ -262,7 +315,7 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${scenario} overflow at ${width}`)
       await page.screenshot({ path: resolve(output, `${scenario}-${width}.png`), fullPage: true })
       if (scenario === 'insufficient') {
-        await page.getByRole('button', { name: 'Kiểm tra lại số dư' }).click()
+        await page.getByRole('button', { name: 'Thử đọc số dư' }).click()
         assert.deepEqual(await page.evaluate(() => window.__reviewActions), ['readInvoice'])
       }
     }
@@ -293,7 +346,7 @@ try {
   assert.deepEqual(writes, [], 'Review must never write to an API')
   assert.deepEqual(errors, [])
   writeFileSync(resolve(output, 'result.json'), JSON.stringify({ scope: 'UI fixture only; API reads intercepted; not authentication/payment/MetaMask E2E.', checks, errors, writes }, null, 2))
-  console.log(JSON.stringify({ passed: checks.length, screenshots: 38, output, scope: 'UI fixtures; no live backend or wallet' }, null, 2))
+  console.log(JSON.stringify({ passed: checks.length, screenshots: 53, output, scope: 'UI fixtures; no live backend or wallet' }, null, 2))
 } catch (error) {
   console.error(JSON.stringify({ completedChecks: checks, errors, failure: error.message }, null, 2))
   throw error

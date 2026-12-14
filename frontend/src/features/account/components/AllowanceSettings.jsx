@@ -22,14 +22,12 @@ export default function AllowanceSettings({ payment }) {
       {value && !amount && <p role="status">Nhập số lớn hơn 0 với tối đa hai chữ số thập phân.</p>}
       <div className="marketplace-actions">
         <Button disabled={!canEdit || !amount} onClick={() => setConfirmedAmount(amount)}>Đặt hạn mức MyUSD</Button>
-        <Button variant="neutral" disabled={busy} onClick={payment.readAssets}>Đọc lại tài sản</Button>
       </div>
     </> : <p>Ký đăng nhập để đặt hạn mức cho ví này.</p>}
     {allowancePending && <Notice title="Hạn mức đang chờ xác nhận">
       Đang kiểm tra giao dịch cấp quyền {allowancePending.amount} MyUSD trên {networkName}.
     </Notice>}
     {allowancePending && <div className="marketplace-actions">
-      <Button variant="neutral" disabled={busy} onClick={payment.checkAllowance}>Kiểm tra lại giao dịch cấp quyền</Button>
       {manifest.chainId === 11155111 && <a href={`https://sepolia.etherscan.io/tx/${allowancePending.txHash}`} target="_blank" rel="noreferrer">Xem giao dịch trên Etherscan</a>}
     </div>}
     {allowanceStatus === 'confirmed' && <Notice tone="success" title="Giao dịch cấp quyền đã xác nhận" />}

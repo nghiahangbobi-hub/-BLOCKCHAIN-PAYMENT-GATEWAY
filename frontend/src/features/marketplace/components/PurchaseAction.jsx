@@ -18,7 +18,7 @@ export default function PurchaseAction({ product }) {
     const scope = `${address}:${product.id}`
     if (reference.current?.scope !== scope) reference.current = { scope, ...requestKey(address, manifest.chainId, product.id) }
     try {
-      const row = await payment.withDocumentSession(async () => {
+      const row = await payment.perform(() => payment.withDocumentSession(async () => {
         const api = createMarketplaceApi()
         try { return await api.create(product.id, reference.current.key) }
         catch (fault) {
@@ -28,7 +28,7 @@ export default function PurchaseAction({ product }) {
           }
           throw fault
         }
-      })
+      }), { label: 'Đang gửi yêu cầu mua', game: product.gameId })
       if (!row || row.customer_wallet.toLowerCase() !== address.toLowerCase()) return
       reference.current.clear()
       window.location.hash = row.order_id ? marketplaceLink('customer', 'order', row.order_id) : marketplaceLink('customer', 'request', row.request_id)

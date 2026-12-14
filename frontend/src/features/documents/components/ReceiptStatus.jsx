@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getDocument, invoiceDocumentPath, putDocument } from '../../../integrations/api/documentApi.js'
 import { useVisibleRefresh } from '../../../shared/lib/useVisibleRefresh.js'
 import { Button, Modal, Notice } from '../../../shared/ui/index.jsx'
+import { usePayment } from '../../../app/providers/usePayment.js'
 
 function receiptMatches(data, invoice) {
   return typeof data?.receipt_id === 'string' && data.receipt_id.length > 0
@@ -13,6 +14,7 @@ function receiptMatches(data, invoice) {
 
 // Receipt generation is an explicit document retry, never a payment retry.
 export default function ReceiptStatus({ invoice, readPrivate, compact = false }) {
+  const { perform } = usePayment()
   const [result, setResult] = useState(null), [action, setAction] = useState(null)
   const [preview, setPreview] = useState(null), [fileError, setFileError] = useState(null)
   const pending = useRef(null), path = invoiceDocumentPath(invoice, 'receipts')
@@ -30,10 +32,13 @@ export default function ReceiptStatus({ invoice, readPrivate, compact = false })
     setAction(operation)
     setFileError(null)
     try {
-      const data = await readPrivate(wallet => {
+      const read = () => readPrivate(wallet => {
         if (pdf) return getDocument(`${path}/pdf`, wallet, signal, { pdf: true })
         return operation === 'issue' ? putDocument(path, wallet, signal) : getDocument(path, wallet, signal)
       })
+      const data = await (operation !== 'check' && perform ? perform(read, {
+        label: operation === 'issue' ? 'Đang tạo biên lai' : operation === 'preview' ? 'Đang mở biên lai PDF' : 'Đang tải biên lai PDF', mutation: operation === 'issue',
+      }) : read())
       if (signal.aborted || data === undefined) return
       if (!pdf) {
         if (!receiptMatches(data, { invoice_id, gateway_address })) throw Error('Invalid receipt reference')
@@ -59,7 +64,7 @@ export default function ReceiptStatus({ invoice, readPrivate, compact = false })
         setAction(null)
       }
     }
-  }, [path, readPrivate, invoice_id, gateway_address, filename])
+  }, [path, readPrivate, invoice_id, gateway_address, filename, perform])
   const check = useCallback(() => request('check'), [request])
   useEffect(() => {
     let active = true
@@ -84,7 +89,6 @@ export default function ReceiptStatus({ invoice, readPrivate, compact = false })
       {message}
     </StatusPanel>
     <div className="actions">
-      <Button variant="neutral" disabled={!!action} onClick={check}>{action === 'check' && result ? 'Đang kiểm tra…' : 'Kiểm tra biên lai'}</Button>
       {result?.error && !denied && <Button disabled={!!action} onClick={() => request('issue')}>{action === 'issue' ? 'Đang tạo lại biên lai…' : 'Thử tạo lại biên lai'}</Button>}
       <Button variant="neutral" disabled={!ready || !!action} onClick={() => request('preview')}>{action === 'preview' ? 'Đang mở PDF…' : 'Xem biên lai PDF'}</Button>
       <Button disabled={!ready || !!action} onClick={() => request('download')}>{action === 'download' ? 'Đang tải PDF…' : 'Tải biên lai PDF'}</Button>

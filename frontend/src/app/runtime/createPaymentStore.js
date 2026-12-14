@@ -10,7 +10,8 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
   const listeners = new Set()
   const empty = () => ({ wallet: null, authenticated: false, view: null, snapshot: null, invoices: [], merchantLoaded: false, unresolved: [],
     reference: null, attempt: null, nfts: null, assets: null, createdInvoice: null, busy: false, activity: null, message: null, issue: null,
-    walletChange: null, allowancePending: null, allowanceStatus: null, draft: newDraft() })
+    walletChange: null, sessionNotice: null, workflow: null, workflowHidden: false, revision: 0,
+    allowancePending: null, allowanceStatus: null, draft: newDraft() })
   let state = empty(), generation = 0, locked = false, selected = null, queuedRead = null, role = 'customer', running = false, restorePending = false
   let activeRoute = null, navigation = 0, invoiceProbe = null
   const cache = () => referenceCache(deployment, storage)
@@ -23,27 +24,60 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     return { issue: { code, activity, invoiceId }, message: displayError({ code }) }
   }
   const api = () => createApi(ethereum)
-  let expiryTimer = null, sessionVersion = 0
+  let expiryTimer = null, sessionVersion = 0, noticeVersion = 0, workflowVersion = 0, game = null
+  function beginWorkflow(kind, { label, resume = false, mutation = true } = {}) {
+    if (resume && state.workflow?.kind === kind) {
+      patch({ workflow: { ...state.workflow, state: 'working', error: null } })
+      return state.workflow.id
+    }
+    const id = ++workflowVersion
+    patch({ workflow: { id, kind, label, game, mutation, state: 'working', phase: 'preparing' }, workflowHidden: false })
+    return id
+  }
+  function workflowStage(phase, values = {}) {
+    if (state.workflow) patch({ workflow: { ...state.workflow, ...values, phase } })
+  }
+  function pendingWorkflow() {
+    if (state.workflow) patch({ workflow: { ...state.workflow, state: 'pending', phase: 'verifying' } })
+  }
+  function finishWorkflow(id) {
+    if (state.workflow?.id !== id) return
+    patch({ revision: state.revision + (state.workflow.mutation ? 1 : 0), workflow: null, workflowHidden: false })
+  }
+  function failWorkflow(id, error) {
+    if (state.workflow?.id !== id) return
+    if (state.sessionNotice) { patch({ workflow: null }); return }
+    const code = error.code === 'origin_not_allowed' ? error.code : error.status === 409 ? 'conflict' : error.status === 403 ? 'forbidden'
+      : error.status === 404 ? 'missing' : error.code ?? 'unavailable'
+    patch({ workflow: { ...state.workflow, state: 'error', error: code }, workflowHidden: false,
+      ...(code === 'conflict' ? { revision: state.revision + 1 } : {}) })
+  }
   const clearPrivate = () => {
     sessionVersion++; clearTimeout(expiryTimer); expiryTimer = null
     patch({ authenticated: false, invoices: [], merchantLoaded: false, unresolved: [], snapshot: null, reference: null, attempt: null, createdInvoice: null, assets: null, nfts: null,
-      allowancePending: null, allowanceStatus: null })
+      allowancePending: null, allowanceStatus: null, workflow: null, workflowHidden: false })
   }
   function acceptSession(session) {
     const expires = Date.parse(session?.expires_at)
     if (Number.isFinite(expires) && expires <= Date.now()) throw Object.assign(Error(), { code: 'auth_required' })
     const allowancePending = state.allowancePending
       ?? (state.wallet && deployment?.contracts?.MyUSD ? allowanceCache(state.wallet.address).read() : null)
-    patch({ authenticated: true, walletChange: null, allowancePending })
+    patch({ authenticated: true, walletChange: null, sessionNotice: null, allowancePending })
     clearTimeout(expiryTimer)
     if (Number.isFinite(expires)) expiryTimer = setTimeout(() => {
       generation++; locked = false; queuedRead = null; restorePending = false
-      clearPrivate(); patch({ busy: false, activity: null, ...feedback('session_expired', 'session') })
+      endSession()
+      patch({ busy: false, activity: null })
     }, Math.max(0, expires - Date.now()))
+  }
+  function endSession() {
+    const hadSession = state.authenticated
+    clearPrivate()
+    if (hadSession) patch({ sessionNotice: { id: ++noticeVersion, reason: 'expired' } })
   }
   function acceptAttempt(row) {
     patch({ attempt: row, ...(row.operation === 'create' && row.status === 'Success' && row.invoice_id
-      ? { draft: newDraft(), createdInvoice: { invoiceId: row.invoice_id, attemptId: row.attempt_id, wallet: row.wallet_address } } : {}) })
+      ? { draft: newDraft(), createdInvoice: { invoiceId: row.invoice_id, attemptId: row.attempt_id, wallet: row.wallet_address, draftId: row.draft_id } } : {}) })
   }
   function reset(message = null, issue = null, walletChange = null) {
     sessionVersion++; clearTimeout(expiryTimer); expiryTimer = null
@@ -51,9 +85,10 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     generation++; locked = false
     if (!walletChange) selected = null
     queuedRead = null; restorePending = false
-    state = empty(); patch({ message, issue, walletChange })
+    state = empty(); patch({ message, issue, walletChange,
+      sessionNotice: walletChange ? { ...walletChange, id: ++noticeVersion } : null })
   }
-  async function run(activity, action, { silent = false } = {}) {
+  async function run(activity, action, { silent = false, workflowKind, resume = false } = {}) {
     if (locked) return
     locked = true
     patch({ busy: true, activity, message: null })
@@ -61,10 +96,20 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
     const startRoute = navigation
     const epoch = generation
     const current = () => epoch === generation
+    const workflowId = workflowKind ? beginWorkflow(workflowKind, { resume, mutation: !['wallet', 'session'].includes(activity) }) : null
+    let failed = false
     try { return await action(current) }
     catch (error) {
+      failed = true
       if (current()) {
-        if (error.status === 401 || ['auth_required', 'session_mismatch'].includes(error.code)) clearPrivate()
+        if (error.status === 409 && activity === 'transaction' && state.reference?.phase === 'preparing') {
+          // A definitive prepare rejection happened before opening a signer.
+          // Never clear a reference which may already have been broadcast.
+          if (state.wallet) cache().clear(state.wallet.address)
+          patch({ reference: null })
+        }
+        if (error.status === 401 || ['auth_required', 'session_mismatch'].includes(error.code)) endSession()
+        if (workflowId) failWorkflow(workflowId, error)
         const code = error.status === 401 ? 'session_expired' : error.code ?? 'unknown'
         const invoiceAction = ['invoice', 'transaction', 'recovery'].includes(activity)
         if (invoiceAction && invoiceId !== selected) return
@@ -77,6 +122,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       }
     } finally {
       if (current()) {
+        if (workflowId && !failed && state.workflow?.state === 'working') finishWorkflow(workflowId)
         locked = false; patch({ busy: false, activity: null })
         const next = queuedRead; queuedRead = null
         const changedPrice = state.issue?.code === 'quote_changed' && state.issue.invoiceId === next
@@ -86,6 +132,25 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
         } else if (next && selected === next) queueMicrotask(() => { if (generation === epoch && selected === next) void actions.readInvoice(next, changedPrice) })
       }
     }
+  }
+  async function refreshAfterAttempt(client, address, current, row) {
+    workflowStage('refreshing')
+    const version = sessionVersion
+    const valid = () => current() && state.authenticated && version === sessionVersion
+    const reads = [collections(client, address, valid)]
+    if (row.invoice_id && selected === row.invoice_id) reads.push((async () => {
+      const view = await client.checkout(row.invoice_id, address)
+      if (valid() && selected === row.invoice_id) patch({ view })
+    })())
+    if (typeof client.assets === 'function') reads.push((async () => {
+      const assets = await client.assets(address)
+      if (valid()) patch({ assets, wallet: { ...state.wallet, ethWei: assets.ethWei } })
+    })())
+    // Asset reads include NFT count. Optional token metadata is loaded by the
+    // NFT page and must never hold the payment/withdraw workflow open.
+    // A failed display refresh cannot turn a verified transaction into a failure.
+    await Promise.allSettled(reads)
+    if (valid() && selected === row.invoice_id) await snapshotFor(client, row.invoice_id, valid)
   }
   async function collections(client, address, current) {
     if (role === 'merchant') {
@@ -153,13 +218,36 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
         }
       }
       if (current() && selected) queuedRead = selected
-    }, { silent: !request && !state.walletChange })
+    }, { silent: !request && !state.walletChange, workflowKind: request ? 'connect' : null })
   }
   const actions = {
+    dismissWorkflow: () => patch({ workflowHidden: true }),
+    showWorkflow: () => patch({ workflowHidden: false }),
+    setWorkflowGame(value) {
+      game = ['tft', 'gta6'].includes(value) ? value : null
+      if (game && state.workflow && !state.workflow.game) workflowStage(state.workflow.phase, { game })
+    },
+    async perform(action, { label, game: selectedGame, mutation = true } = {}) {
+      if (locked || !state.authenticated || state.workflow?.state === 'working') return
+      if (selectedGame) game = selectedGame
+      const epoch = generation, version = sessionVersion
+      const id = beginWorkflow('request', { label, mutation })
+      try {
+        const result = await action()
+        if (epoch !== generation || version !== sessionVersion) return
+        finishWorkflow(id)
+        return result
+      } catch (error) {
+        if (epoch === generation && version === sessionVersion) failWorkflow(id, error)
+        throw error
+      }
+    },
+    dismissSessionNotice: () => patch({ sessionNotice: null }),
     connect: () => connect(true),
     authenticate: () => run('session', async current => {
       const client = api(), address = state.wallet?.address
       if (!address) throw Object.assign(Error(), { code: 'missing_wallet' })
+      workflowStage('wallet')
       const session = await client.signIn(address, current)
       if (!current() || !session) return
       acceptSession(session)
@@ -167,11 +255,11 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (!current()) return
       await collections(client, address, current)
       if (current() && selected) queuedRead = selected
-    }),
+    }, { workflowKind: 'signin' }),
     logout: () => run('session', async () => {
       clearPrivate()
       await signOut()
-    }),
+    }, { workflowKind: 'signout' }),
     async withDocumentSession(action) {
       const address = state.wallet?.address, version = sessionVersion, epoch = generation
       if (!state.authenticated || !address) return
@@ -185,7 +273,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       } catch (error) {
         if (!current()) return
         if (error.status === 401 || ['session_mismatch', 'auth_required'].includes(error.code)) {
-          clearPrivate(); patch(feedback('session_expired', 'session'))
+          endSession()
         }
         throw error
       }
@@ -206,6 +294,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (activeRoute !== key) {
         navigation++
         activeRoute = key
+        game = route.game ?? new URLSearchParams((route.hash ?? '').split('?')[1]).get('game')
         invoiceProbe?.abort(); invoiceProbe = null
         if (state.message) patch({ message: null })
       }
@@ -215,7 +304,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
         selected = id || null; queuedRead = null; patch({ view: null, snapshot: null, message: null })
         if (id) void actions.readInvoice(id)
       }
-      if (route.page === 'invoices' && state.authenticated && !locked) void actions.readMerchant()
+      if (role === 'merchant' && ['invoices', 'account'].includes(route.page) && state.authenticated && !locked) void actions.readMerchant()
     },
     // Independent public-chain evidence: never acquires the transaction/busy lock.
     readInvoiceReward: invoice => api().invoiceReward(invoice),
@@ -272,13 +361,16 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const flow = client.transactions(value => {
         const reference = ['approve', 'pay'].includes(operation) ? { ...value, invoiceId: id } : value
         cache().save(reference)
-        if (current()) patch({ reference })
+        if (current() && state.authenticated) {
+          patch({ reference })
+          workflowStage(value.txHash ? 'verifying' : value.phase === 'preparing' ? 'preparing' : 'wallet', { attemptId: value.attemptId })
+        }
       })
       patch({ attempt: null })
       const result = await flow.send({ operation, wallet: address, invoiceId: id,
         orderId: draft?.orderId, items: draft?.items.map(item => ({ name: item.name, quantity: item.quantity, unit_price: item.unitPrice })),
         total: draft?.total, existingDraftId: draft?.draftId, confirmedPaidRaw: confirmedPaidRaw ?? state.view?.quote?.paidRaw })
-      if (!current() || !result) return
+      if (!current() || !state.authenticated || !result) return
       if (result.status === 'allowance_sufficient') {
         if (id && selected === id) queuedRead = id
         patch({ message: 'Quyền sử dụng MyUSD đã đủ. Kiểm tra lại số tiền trước khi thanh toán.' })
@@ -287,22 +379,22 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       const row = result.attempt ?? result
       acceptAttempt(row)
       patch({ assets: null, nfts: null })
-      if (['Success', 'Failed'].includes(row.status)) { cache().clear(address); patch({ reference: null }) }
-      // An attempt is not an invoice. Only a fresh, consistent observation changes invoice status.
-      if (row.invoice_id && selected === row.invoice_id) {
-        const view = await client.checkout(row.invoice_id, address)
-        if (current() && selected === row.invoice_id) patch({ view })
+      if (['Success', 'Failed'].includes(row.status)) {
+        cache().clear(address)
+        patch({ reference: null, unresolved: state.unresolved.filter(item => item.attempt_id !== row.attempt_id) })
+        if (row.status === 'Success' && row.invoice_id === selected) patch({ view: null })
       }
-      await collections(client, address, current)
-      if (current() && selected === row.invoice_id) await snapshotFor(client, row.invoice_id, current)
+      if (recoveryState(state.reference, row).terminal) await refreshAfterAttempt(client, address, current, row)
+      else if (current()) pendingWorkflow()
+      if (current() && row.status === 'Failed') failWorkflow(state.workflow?.id, { code: 'transaction_failed' })
       return row
-    }),
-    recover: (candidate = state.reference, manualHash = '') => run('recovery', async current => {
+    }, { workflowKind: operation }),
+    recover: (candidate = state.reference, manualHash = '', automatic = false) => run('recovery', async current => {
       const client = api(), address = state.wallet?.address
       const reference = manualHash ? { ...candidate, txHash: manualHash } : candidate
       if (!reference) return
       const result = await client.transactions(() => {}).refresh(reference, address)
-      if (!current()) return
+      if (!current() || !state.authenticated) return
       const row = result.attempt ?? result
       acceptAttempt(row)
       patch({ assets: null, nfts: null })
@@ -310,17 +402,20 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (terminal) {
         cache().clear(address)
         patch({ reference: null, unresolved: state.unresolved.filter(item => item.attempt_id !== row.attempt_id) })
+        if (row.status === 'Success' && row.invoice_id === selected) patch({ view: null })
       }
       else { cache().save(reference); patch({ reference }) }
-      if (row.invoice_id && selected === row.invoice_id) {
-        const view = await client.checkout(row.invoice_id, address)
-        if (current() && selected === row.invoice_id) patch({ view })
-      }
-      await collections(client, address, current)
-      if (current() && selected === row.invoice_id) await snapshotFor(client, row.invoice_id, current)
-      if (current() && terminal) patch({ message: recoveryState(reference, row).title })
+      if (terminal) await refreshAfterAttempt(client, address, current, row)
+      else if (current()) pendingWorkflow()
+      if (current() && row.status === 'Failed') failWorkflow(state.workflow?.id, { code: 'transaction_failed' })
       return row
-    }),
+    }, { workflowKind: candidate?.operation ?? 'recovery', resume: true, silent: automatic }),
+    async followPending() {
+      if (locked || !state.authenticated || ['working', 'error'].includes(state.workflow?.state)) return
+      if (state.allowancePending) return actions.checkAllowance()
+      if (!state.reference && state.unresolved.length) actions.chooseAttempt(state.unresolved[0])
+      if (state.reference) return actions.recover(state.reference, '', true)
+    },
     cancelCreate: (candidate = state.reference) => run('recovery', async current => {
       const client = api(), address = state.wallet?.address
       if (!candidate || candidate.operation !== 'create' || !address || !state.authenticated) {
@@ -345,7 +440,7 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
         id: crypto.randomUUID(), name: item.name, quantity: item.quantity, unitPrice: item.unit_price,
       })) } })
       return snapshot
-    }),
+    }, { workflowKind: 'create', resume: true }),
     chooseAttempt(row) {
       const reference = { attemptId: row.attempt_id, draftId: row.draft_id, operation: row.operation,
         invoiceId: row.invoice_id, wallet: row.wallet_address, chainId: row.chain_id, gateway: row.gateway_address, txHash: row.tx_hash }
@@ -368,22 +463,34 @@ export function createPaymentStore({ createApi, signOut = async () => {}, ethere
       if (pending) { patch({ allowancePending: pending }); return }
       const client = api()
       patch({ allowanceStatus: null })
+      workflowStage('wallet')
       const reference = await client.allowance().set(address, amount, current)
       if (reference) cacheForWallet.save(reference)
-      if (!current()) return
+      if (!current() || !state.authenticated) return
       patch({ allowancePending: reference, allowanceStatus: reference ? null : 'unchanged' })
-    }),
+      if (reference) pendingWorkflow()
+      else if (typeof client.assets === 'function') {
+        const assets = await client.assets(address)
+        if (current() && state.authenticated) patch({ assets })
+      }
+    }, { workflowKind: 'allowance' }),
     checkAllowance: () => {
       const reference = state.allowancePending, address = state.wallet?.address
       if (!reference || !address || !state.authenticated) return
       return run('allowance', async current => {
         const client = api()
         const result = await client.allowance().check(address, reference)
-        if (!current() || result === 'pending') return
+        if (!current() || !state.authenticated) return
+        if (result === 'pending') { pendingWorkflow(); return }
         allowanceCache(address).clear()
         patch({ allowancePending: null, allowanceStatus: result, assets: null })
+        if (result === 'failed') failWorkflow(state.workflow?.id, { code: 'transaction_failed' })
+        if (typeof client.assets === 'function') {
+          const assets = await client.assets(address)
+          if (current() && state.authenticated) patch({ assets })
+        }
         if (selected) queuedRead = selected
-      })
+      }, { workflowKind: 'allowance', resume: true, silent: true })
     },
   }
   function changed(reason, reconnect, expectedAddress) {

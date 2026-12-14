@@ -35,20 +35,21 @@ function OrderInvoice({ route }) {
   const resource = useMarketplace(route.key, read)
   const { order, snapshot } = resource.data ?? {}
   const unresolved = !!payment.reference || payment.unresolved.length > 0
+  const created = payment.createdInvoice?.draftId === snapshot?.draft_id && !!snapshot
   async function sign() {
-    if (!snapshot) return
-    const result = await resource.mutate(async () => {
+    if (!snapshot || created) return
+    await resource.mutate(async () => {
+      const fresh = ownedRows([await api.order(orderId, 'merchant')], payment.wallet.address, 'merchant')[0]
+      if (fresh.status !== 'AWAITING_INVOICE' || fresh.invoice_id || fresh.draft_id !== snapshot.draft_id) {
+        return { changed: true }
+      }
       const result = await payment.transact('create', { draftId: snapshot.draft_id, orderId: snapshot.order_id,
         items: snapshot.items.map(item => ({ name: item.name, quantity: item.quantity, unitPrice: item.unit_price })), total: snapshot.total_amount })
       return result
-    })
-    // Reload reads only; it never signs or resends create. Late responses are
-    // discarded by the scoped resource when the wallet or route changes.
-    if (result) resource.reload()
+    }, { transaction: true })
   }
   return <>
-    <Heading title="Tạo hóa đơn từ yêu cầu" subtitle="Kiểm tra bản nháp đã lưu trước khi ký giao dịch bằng MetaMask.">
-      <Button variant="neutral" disabled={resource.pending || payment.busy} onClick={resource.reload}>Tải lại trạng thái</Button></Heading>
+    <Heading title="Tạo hóa đơn từ yêu cầu" subtitle="Kiểm tra bản nháp đã lưu trước khi ký giao dịch bằng MetaMask." />
     <a className="button button--neutral marketplace-back" href={marketplaceLink('merchant', 'request')}>Về yêu cầu mua</a>
     <ResourceState resource={resource}>{order && <>
       <Card className="stack marketplace-invoice-draft"><h2>Hóa đơn từ yêu cầu mua</h2>
@@ -59,9 +60,8 @@ function OrderInvoice({ route }) {
         <Notice title={snapshot ? 'Bản nháp cố định' : 'Đã cập nhật trạng thái đơn hàng'}>{snapshot ? 'Ký tạo hóa đơn chưa chuyển MyUSD. Chỉ công bố invoice sau khi xác minh đúng yêu cầu, Merchant và số tiền.' : 'Kiểm tra đơn hàng để xem hóa đơn và trạng thái mới nhất.'}</Notice>
         <details><summary>Thông tin xác minh</summary><KeyValue label="Gateway" value={order.gateway_address} /><KeyValue label="Draft ID" value={order.draft_id} /><KeyValue label="Order ID trên hợp đồng" value={snapshot?.order_id ?? order.request_id} /></details>
       </Card>
-      {unresolved && <Notice title="Có giao dịch cần kiểm tra trước khi ký">Xem giao dịch đang chờ ở mục Trạng thái giao dịch bên dưới. Đơn hàng và lượt giữ chỗ vẫn được giữ.</Notice>}
       <div className="marketplace-actions"><a className="button button--neutral" href={marketplaceLink('merchant', 'request', order.request_id)}>Quay lại</a>
-        {snapshot && <Button disabled={resource.pending || !!resource.error || payment.busy || unresolved} onClick={sign}>Ký và tạo hóa đơn</Button>}
+        {snapshot && !created && <Button disabled={resource.pending || !!resource.error || payment.busy || unresolved} onClick={sign}>Ký và tạo hóa đơn</Button>}
         {orderInvoiceLink(order, manifest, 'merchant') && <a className="button button--primary" href={orderInvoiceLink(order, manifest, 'merchant')}>Mở hóa đơn đã xác minh</a>}
         {!snapshot && <a className="button button--neutral" href={marketplaceLink('merchant', 'order', order.order_id)}>Xem đơn hàng</a>}
       </div>

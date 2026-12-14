@@ -122,3 +122,21 @@ test('detail loads independently of the game directory', async () => {
   assert.equal(resource.getSnapshot().status, 'ready')
   assert.equal(resource.getSnapshot().product.code, 'DEMO')
 })
+
+test('catalog background updates remove sold products without flashing an empty loading screen', async () => {
+  let result = { items: [{ code: 'AVAILABLE' }], total: 1 }
+  const api = { games: async () => [{ id: 'tft' }], products: async () => result }
+  const resource = createCatalogResource(api)
+  await resource.load(request())
+  const pending = deferred()
+  api.products = () => pending.promise
+  const refresh = resource.load(request(), { background: true })
+  assert.equal(resource.getSnapshot().status, 'ready')
+  assert.equal(resource.getSnapshot().rows[0].code, 'AVAILABLE')
+  pending.resolve({ items: [], total: 0 }); await refresh
+  assert.deepEqual(resource.getSnapshot().rows, [])
+  assert.equal(resource.getSnapshot().status, 'ready')
+  api.products = async () => { throw Error('unavailable') }
+  await resource.load(request(), { background: true })
+  assert.equal(resource.getSnapshot().status, 'ready')
+})

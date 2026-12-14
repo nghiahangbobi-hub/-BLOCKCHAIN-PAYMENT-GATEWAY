@@ -30,14 +30,12 @@ function Detail({ route }) {
   const closed = ['CANCELLED', 'REJECTED'].includes((order ?? request)?.status)
   const disabled = resource.pending || !!resource.error
   async function decide(action) {
-    const result = await resource.mutate(() => api[action](id))
+    const result = await resource.mutate(() => api[action](id), { label: action === 'approve' ? 'Đang duyệt yêu cầu mua' : action === 'reject' ? 'Đang từ chối yêu cầu' : 'Đang hủy yêu cầu mua' })
     if (!result) return
     if (action === 'approve') window.location.hash = createFromOrderLink(result.order.order_id)
-    else resource.reload()
   }
   return <>
-    <Heading title={isRequest && (!order || merchant) ? 'Chi tiết yêu cầu mua' : 'Chi tiết đơn hàng'} subtitle="Thông tin sản phẩm được lưu tại thời điểm đặt mua.">
-      {resource.status !== 'error' && <Button variant="neutral" disabled={resource.pending || resource.status === 'loading'} onClick={resource.reload}>Tải lại</Button>}</Heading>
+    <Heading title={isRequest && (!order || merchant) ? 'Chi tiết yêu cầu mua' : 'Chi tiết đơn hàng'} subtitle="Thông tin sản phẩm được lưu tại thời điểm đặt mua." />
     <a className="button button--neutral marketplace-back" href={marketplaceLink(role, merchant ? 'request' : 'order')}>Về danh sách</a>
     <ResourceState resource={resource}>
       {(request || order) && <>

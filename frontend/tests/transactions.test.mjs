@@ -94,6 +94,13 @@ test('operations client uses same-origin cookie and exact PUT hash route', async
   assert.equal(options.method, 'PUT')
 })
 
+test('SIWE Origin rejection is distinct from wallet permissions and never reveals arbitrary error text', async () => {
+  for (const [detail, code] of [['Origin is not allowed', 'origin_not_allowed'], ['private diagnostic data', 'api_error']]) {
+    const api = operationsClient({ base: '/api/auth', fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ detail }) }) })
+    await assert.rejects(api('challenge', {}), error => error.status === 403 && error.code === code && !error.message.includes(detail))
+  }
+})
+
 test('pay and approve sign only after their persisted attempts; no automatic pay after approve', async () => {
   for (const operation of ['pay', 'approve']) {
     const f = fixture(), original = f.contractFactory

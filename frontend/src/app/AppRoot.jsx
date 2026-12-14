@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useRoute } from './routes/useRoute.js'
 import { usePayment } from './providers/usePayment.js'
 import CustomerLayout from './layouts/CustomerLayout.jsx'
@@ -11,7 +11,6 @@ import InvoiceListPage from '../features/invoices/pages/InvoiceListPage.jsx'
 import InvoiceDetailPage from '../features/invoices/pages/InvoiceDetailPage.jsx'
 import LoyaltyPage from '../features/loyalty/pages/LoyaltyPage.jsx'
 import DocumentsPage from '../features/documents/pages/DocumentsPage.jsx'
-import RecoveryCard from '../features/transactions/components/RecoveryCard.jsx'
 import MarketplaceListPage from '../features/marketplace/pages/MarketplaceListPage.jsx'
 import MarketplaceDetailPage from '../features/marketplace/pages/MarketplaceDetailPage.jsx'
 import OrderInvoicePage from '../features/marketplace/pages/OrderInvoicePage.jsx'
@@ -19,13 +18,26 @@ import OrderCheckoutPage from '../features/marketplace/pages/OrderCheckoutPage.j
 import MerchantDashboardPage from '../features/marketplace/pages/MerchantDashboardPage.jsx'
 import { Card, Heading } from '../shared/ui/index.jsx'
 import { useVisibleRefresh } from '../shared/lib/useVisibleRefresh.js'
+import { invoiceRoute } from './routes/routes.js'
+import { manifest } from '../integrations/web3/liveApi.js'
 
 export default function AppRoot() {
   const route = useRoute()
   const payment = usePayment()
+  const lastCreated = useRef(payment.createdInvoice?.attemptId)
+  useEffect(() => {
+    const created = payment.createdInvoice
+    if (!created || lastCreated.current === created.attemptId) return
+    lastCreated.current = created.attemptId
+    if (route.role === 'merchant' && route.page === 'create' && !new URLSearchParams(route.hash.split('?')[1]).has('order')
+      && created.wallet?.toLowerCase() === payment.wallet?.address.toLowerCase()) {
+      window.location.hash = invoiceRoute('merchant', manifest, created.invoiceId)
+    }
+  }, [payment.createdInvoice, payment.wallet?.address, route])
   useVisibleRefresh(payment.refreshInvoice, !!route.invoiceId && ['checkout', 'detail'].includes(route.page))
-  useVisibleRefresh(payment.readMerchant, route.page === 'invoices' && payment.authenticated, 20000)
-  useVisibleRefresh(payment.checkAllowance, payment.authenticated && !!payment.allowancePending)
+  useVisibleRefresh(payment.readMerchant, route.role === 'merchant' && ['invoices', 'account'].includes(route.page) && payment.authenticated, 20000)
+  useVisibleRefresh(payment.readNfts, route.page === 'loyalty' && payment.authenticated && !!payment.wallet, 20000)
+  useVisibleRefresh(payment.followPending, payment.authenticated && (!!payment.reference || payment.unresolved.length > 0 || !!payment.allowancePending), 4000)
   useEffect(() => {
     document.title = `${route.title} · GameVault${route.role === 'merchant' ? ' Người bán' : ''}`
     if (window.location.hash !== route.hash) {
@@ -51,5 +63,5 @@ export default function AppRoot() {
     default: page = <><Heading title="Không tìm thấy trang" /><Card><a href={`#/${route.role}/${route.role === 'merchant' ? 'invoices' : 'home'}`}>Về trang chính</a></Card></>
   }
   const Layout = route.role === 'merchant' ? MerchantLayout : CustomerLayout
-  return <Layout key={route.role} route={route}>{page}<RecoveryCard key={payment.wallet?.address ?? 'disconnected'} payment={payment} role={route.role} route={route} /></Layout>
+  return <Layout key={route.role} route={route}>{page}</Layout>
 }

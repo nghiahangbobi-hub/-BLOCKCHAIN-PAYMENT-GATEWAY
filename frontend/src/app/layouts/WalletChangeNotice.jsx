@@ -1,12 +1,21 @@
-import StatusPanel from '../../shared/ui/StatusPanel.jsx'
+import { Button, Modal } from '../../shared/ui/index.jsx'
 
-const titles = { account: 'Đã đổi ví', network: 'Đã đổi mạng', disconnect: 'Ví đã ngắt kết nối' }
+const titles = {
+  account: 'Bạn đã đổi tài khoản ví', network: 'Bạn đã đổi mạng',
+  disconnect: 'Ví đã ngắt kết nối', expired: 'Phiên đăng nhập đã hết hạn',
+}
 
-export default function WalletChangeNotice({ change, address }) {
+export default function WalletChangeNotice({ change, address, role, onDismiss }) {
   if (!change) return null
-  return <StatusPanel inline className="wallet-feedback wallet-change-notice" label="Phiên đăng nhập" tone="info" title={titles[change.reason]}>
-    {change.hadSession && 'Phiên đăng nhập trước đã kết thúc. '}
-    {address ? <>Ký đăng nhập để tiếp tục với ví <strong className="break-word">{address}</strong>.</>
-      : 'Kiểm tra mạng và tài khoản trong MetaMask, sau đó kết nối và ký đăng nhập.'}
-  </StatusPanel>
+  const openAccount = () => {
+    onDismiss()
+    window.location.hash = `#/${role}/account`
+  }
+  return <Modal className="wallet-change-notice" title={titles[change.reason]} onClose={onDismiss}>
+    <p>{change.reason === 'expired' ? 'Vui lòng đăng nhập lại để tiếp tục.'
+      : change.reason === 'account' ? 'Vui lòng đăng nhập bằng ví hiện tại để tiếp tục.'
+        : 'Kiểm tra mạng và tài khoản trong MetaMask, sau đó kết nối và ký đăng nhập.'}</p>
+    {address && <p className="break-word">Ví hiện tại <strong>{address}</strong></p>}
+    <Button onClick={openAccount}>Đến tài khoản</Button>
+  </Modal>
 }

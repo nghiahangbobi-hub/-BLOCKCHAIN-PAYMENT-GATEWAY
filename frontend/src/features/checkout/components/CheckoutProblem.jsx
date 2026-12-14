@@ -14,7 +14,7 @@ export default function CheckoutProblem({ problem, invoiceId, view, reload, busy
     </Card>
     <Card className="payment-state-actions">
       {balance && view?.quote && <><span className="muted">Cần thanh toán</span><p className="amount">{view.quote.paid} MyUSD</p></>}
-      {retry !== false && reload && <Button disabled={busy} onClick={reload}>{balance ? 'Kiểm tra lại số dư' : 'Kiểm tra lại trạng thái'}</Button>}
+      {retry !== false && reload && <Button disabled={busy} onClick={reload}>{balance ? 'Thử đọc số dư' : 'Thử đọc lại hóa đơn'}</Button>}
       <a className="button button--neutral" href="#/customer/orders">Đơn hàng của tôi</a>
       <a className="button button--subtle" href="#/customer/home">Về trang chủ</a>
     </Card>

@@ -49,18 +49,16 @@ function Checkout({ route }) {
     const selected = confirmation
     setConfirmation(null)
     if (!selected || selected.quote !== quote || !ready) return
-    const result = await resource.mutate(async () => {
+    await resource.mutate(async () => {
       const fresh = await api.order(orderId, 'customer')
       if (fresh.status !== 'AWAITING_PAYMENT' || !orderMatchesInvoice(fresh, invoice, manifest)) throw Error('Đơn hàng đã thay đổi. Hãy tải lại trước khi ký.')
       return payment.transact(selected.operation, undefined, selected.quote.paidRaw)
-    })
-    if (result) resource.reload()
+    }, { transaction: true })
   }
   const showProblem = !review && !paid && problem && !problem.price
   const reading = !invoice && payment.busy && !problem
   return <>
-    <Heading title={paid ? 'Thanh toán hóa đơn' : 'Kiểm tra và thanh toán'} subtitle="Hóa đơn được lấy từ đơn hàng và đối chiếu trên blockchain.">
-      {!(order && showProblem) && resource.status !== 'error' && <Button variant="neutral" disabled={payment.busy || resource.pending} onClick={reload}>Đọc lại trạng thái</Button>}</Heading>
+    <Heading title={paid ? 'Thanh toán hóa đơn' : 'Kiểm tra và thanh toán'} subtitle="Hóa đơn được lấy từ đơn hàng và đối chiếu trên blockchain." />
     <a className="button button--neutral marketplace-back" href={marketplaceLink('customer', 'order', orderId)}>Về chi tiết đơn</a>
     {!review && !showProblem && resource.status !== 'error' && (paid || invoice || reading || resource.status === 'loading') &&
       <Progress compact step={orderStep(payment, state)} complete={paid} />}

@@ -6,7 +6,7 @@ import { showRecovery } from '../src/features/transactions/model/transactionMode
 
 const wallet = '0x' + '11'.repeat(20)
 const gateway = '0x' + 'aa'.repeat(20)
-const deployment = { chainId: 11155111, contracts: { PaymentGateway: { address: gateway } } }
+const deployment = { chainId: 11155111, contracts: { PaymentGateway: { address: gateway }, MyUSD: { address: '0x' + 'bb'.repeat(20) } } }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 test('reconnecting clears prior asset and Merchant snapshots before another read', async () => {
@@ -83,6 +83,236 @@ test('successful create clears the editor while retaining the verified invoice r
   assert.equal(store.getSnapshot().createdInvoice.invoiceId, '3')
 })
 const observation = (id, status = 'Unpaid') => ({ state: 'consistent', invoice: { invoiceId: id, status, originalAmount: '29.00', paidAmount: status === 'Unpaid' ? null : '29.00' } })
+
+for (const operation of ['create', 'approve', 'pay', 'withdraw']) {
+  test(`automatic ${operation} verification refreshes state without signing a second transaction`, async () => {
+    const { store, client, calls } = fixture()
+    const row = { operation, attempt_id: 'pending', wallet_address: wallet, draft_id: 'draft', invoice_id: '7', status: 'Pending' }
+    let status = 'Pending', sends = 0, checks = 0
+    client.transactions = callback => ({ send: async () => {
+      sends++
+      callback({ wallet, gateway, chainId: 11155111, operation, attemptId: 'pending', txHash: '0x' + 'ab'.repeat(32) })
+      return row
+    }, refresh: async reference => { assert.equal(reference.attemptId, 'pending'); checks++; return { ...row, status } } })
+    client.checkout = async id => observation(id, status === 'Success' ? operation === 'withdraw' ? 'Withdrawn' : 'Paid' : 'Unpaid')
+    client.assets = async () => ({ myusd: '1000', ethWei: '1', allowance: '500', nftCount: operation === 'pay' ? '1' : '0' })
+    await store.actions.connect()
+    await store.actions.readInvoice('7')
+    store.actions.setWorkflowGame('gta6')
+    await store.actions.transact(operation, { items: [], total: '29.00' })
+    assert.equal(store.getSnapshot().workflow.state, 'pending')
+    assert.equal(store.getSnapshot().workflow.game, 'gta6')
+    store.actions.dismissWorkflow()
+    await store.actions.followPending()
+    assert.equal(store.getSnapshot().workflowHidden, true)
+    assert.equal(sends, 1)
+    status = 'Success'
+    await store.actions.followPending()
+    const state = store.getSnapshot()
+    assert.equal(checks, 2)
+    assert.equal(sends, 1)
+    assert.equal(state.workflow, null)
+    assert.equal(state.reference, null)
+    assert.equal(state.revision, 1)
+    assert.equal(state.assets.myusd, '1000')
+    assert.equal(state.view.invoice.status, operation === 'withdraw' ? 'Withdrawn' : 'Paid')
+    if (operation === 'create') assert.equal(state.createdInvoice.draftId, 'draft')
+    assert.equal(calls.filter(([kind]) => kind === 'send').length, 0)
+  })
+}
+
+test('verification errors keep the reference, stop automatic retries and permit an explicit read-only recovery', async () => {
+  const { store, client } = fixture()
+  let checks = 0
+  client.transactions = () => ({ refresh: async () => { checks++; throw Object.assign(Error('private URL'), { code: 'rpc_timeout' }) } })
+  await store.actions.connect()
+  store.actions.chooseAttempt({ operation: 'pay', attempt_id: 'pending', wallet_address: wallet, gateway_address: gateway, chain_id: 11155111, invoice_id: '7', status: 'Unknown' })
+  await store.actions.followPending()
+  assert.equal(store.getSnapshot().workflow.state, 'error')
+  assert.equal(store.getSnapshot().workflow.error, 'rpc_timeout')
+  assert.equal(store.getSnapshot().reference.attemptId, 'pending')
+  await store.actions.followPending()
+  assert.equal(checks, 1)
+  client.transactions = () => ({ refresh: async () => ({ status: 'Success', operation: 'pay', attempt_id: 'pending', invoice_id: '7' }) })
+  await store.actions.recover()
+  assert.equal(store.getSnapshot().workflow, null)
+  assert.equal(store.getSnapshot().reference, null)
+})
+
+test('API mutations publish one invalidation, reject double clicks and discard a completion after logout', async () => {
+  const { store } = fixture()
+  await store.actions.connect()
+  let release, writes = 0
+  const first = store.actions.perform(() => { writes++; return new Promise(resolve => { release = resolve }) }, { game: 'tft', label: 'Purchase' })
+  assert.equal(store.getSnapshot().workflow.game, 'tft')
+  assert.equal(await store.actions.perform(() => { writes++ }), undefined)
+  release({ order: '1' })
+  assert.deepEqual(await first, { order: '1' })
+  assert.equal(writes, 1)
+  assert.equal(store.getSnapshot().revision, 1)
+  const late = store.actions.perform(() => new Promise(resolve => { release = resolve }))
+  await store.actions.logout()
+  release({ private: true })
+  assert.equal(await late, undefined)
+  assert.equal(store.getSnapshot().workflow, null)
+})
+
+test('an API conflict displays a safe recoverable popup and never embeds backend details', async () => {
+  const { store } = fixture()
+  await store.actions.connect()
+  await assert.rejects(store.actions.perform(() => { throw Object.assign(Error('secret debug text'), { status: 409 }) }))
+  assert.equal(store.getSnapshot().workflow.error, 'conflict')
+  assert.ok(!JSON.stringify(store.getSnapshot().workflow).includes('secret'))
+})
+
+test('a rejected SIWE Origin does not claim that the Merchant wallet lacks permissions', async () => {
+  const { store, client } = fixture()
+  await store.actions.connect()
+  client.signIn = async () => { throw Object.assign(Error(), { status: 403, code: 'origin_not_allowed' }) }
+  await store.actions.authenticate()
+  assert.equal(store.getSnapshot().workflow.error, 'origin_not_allowed')
+})
+
+test('a definitive prepare conflict clears only an unbroadcast reference; a hash attachment conflict retains it', async () => {
+  for (const sent of [false, true]) {
+    const { store, client } = fixture()
+    client.transactions = callback => ({ send: async () => {
+      callback({ wallet, gateway, chainId: 11155111, attemptId: 'new-attempt', operation: 'create',
+        ...(sent ? { txHash: '0x' + 'ab'.repeat(32) } : { phase: 'preparing' }) })
+      throw Object.assign(Error(), { status: 409 })
+    } })
+    await store.actions.connect()
+    await store.actions.transact('create', { items: [], total: '29.00' })
+    assert.equal(Boolean(store.getSnapshot().reference), sent)
+    assert.equal(store.getSnapshot().workflow.error, 'conflict')
+  }
+})
+
+test('allowance confirmation refreshes the actual remaining limit automatically without another approval', async () => {
+  const { store, client } = fixture()
+  let writes = 0, status = 'pending'
+  client.allowance = () => ({ set: async () => { writes++; return { txHash: '0x' + 'ab'.repeat(32), amount: '500.00' } }, check: async () => status })
+  client.assets = async () => ({ myusd: '10000', ethWei: '1', allowance: '50000', nftCount: '0' })
+  await store.actions.connect()
+  await store.actions.setAllowance('500.00')
+  assert.equal(store.getSnapshot().workflow.state, 'pending')
+  await store.actions.followPending()
+  assert.equal(store.getSnapshot().workflow.state, 'pending')
+  status = 'confirmed'
+  await store.actions.followPending()
+  assert.equal(writes, 1)
+  assert.equal(store.getSnapshot().allowancePending, null)
+  assert.equal(store.getSnapshot().assets.allowance, '50000')
+  assert.equal(store.getSnapshot().workflow, null)
+})
+
+test('changing wallets during automatic verification drops the old result and popup', async () => {
+  const { store, client, listeners } = fixture()
+  let release
+  store.start(); await flush()
+  store.actions.chooseAttempt({ operation: 'pay', attempt_id: 'old', invoice_id: '7', wallet_address: wallet, gateway_address: gateway, chain_id: 11155111, status: 'Unknown' })
+  client.transactions = () => ({ refresh: () => new Promise(resolve => { release = resolve }) })
+  const pending = store.actions.followPending()
+  listeners.accountsChanged([])
+  release({ status: 'Success', operation: 'pay', attempt_id: 'old', invoice_id: '7' })
+  await pending
+  assert.equal(store.getSnapshot().wallet, null)
+  assert.equal(store.getSnapshot().workflow, null)
+  assert.equal(store.getSnapshot().attempt, null)
+  assert.equal(store.getSnapshot().revision, 0)
+  store.stop()
+})
+
+test('confirmed payment with a failed display refresh never restores the old payable quote or waits for NFT metadata', async () => {
+  const { store, client } = fixture({ result: { operation: 'pay', status: 'Success', attempt_id: 'attempt-1', invoice_id: '7' } })
+  await store.actions.connect()
+  await store.actions.readInvoice('7')
+  client.checkout = async () => { throw Object.assign(Error(), { code: 'rpc_timeout' }) }
+  client.nfts = () => assert.fail('NFT metadata must not block a verified payment')
+  await store.actions.transact('pay')
+  assert.equal(store.getSnapshot().reference, null)
+  assert.equal(store.getSnapshot().view, null)
+  assert.equal(store.getSnapshot().workflow, null)
+  assert.equal(store.getSnapshot().attempt.status, 'Success')
+})
+
+test('a late asset refresh cannot republish private data after SIWE expires', async () => {
+  const { store, client } = fixture({ result: { operation: 'pay', status: 'Success', attempt_id: 'attempt-1', invoice_id: '7' } })
+  await store.actions.connect()
+  await store.actions.readInvoice('7')
+  let release
+  client.assets = () => new Promise(resolve => { release = resolve })
+  const payment = store.actions.transact('pay')
+  await flush()
+  client.session = async () => { throw Object.assign(Error(), { status: 401 }) }
+  await assert.rejects(store.actions.withDocumentSession(() => assert.fail('No private read after expiry')))
+  release({ myusd: 'private', ethWei: '1' })
+  await payment
+  assert.equal(store.getSnapshot().authenticated, false)
+  assert.equal(store.getSnapshot().assets, null)
+  assert.equal(store.getSnapshot().workflow, null)
+  assert.equal(store.getSnapshot().sessionNotice.reason, 'expired')
+})
+
+test('each wallet switch produces a dismissible notice without requesting a signature', async () => {
+  const { store, client, listeners, calls } = fixture()
+  store.start(); await flush()
+  const other = '0x' + '34'.repeat(20)
+  client.wallet = async () => other
+  listeners.accountsChanged([other])
+  await flush()
+  const first = store.getSnapshot().sessionNotice
+  assert.equal(first.reason, 'account')
+  assert.equal(store.getSnapshot().authenticated, false)
+  store.actions.dismissSessionNotice()
+  store.actions.selectRoute({ role: 'customer', page: 'account' })
+  await flush()
+  assert.equal(store.getSnapshot().sessionNotice, null)
+  client.wallet = async () => wallet
+  listeners.accountsChanged([wallet]); await flush()
+  assert.ok(store.getSnapshot().sessionNotice.id > first.id)
+  assert.equal(calls.filter(([kind, request]) => kind === 'wallet' && request).length, 0)
+  assert.equal(calls.filter(([kind]) => kind === 'send').length, 0)
+  store.stop()
+})
+
+test('an expired session opens one notice, repeated unauthorized reads do not reopen it', async () => {
+  const { store, client } = fixture()
+  await store.actions.connect()
+  client.session = async () => { throw Object.assign(Error(), { status: 401 }) }
+  await store.actions.checkSession()
+  assert.equal(store.getSnapshot().authenticated, false)
+  assert.equal(store.getSnapshot().sessionNotice.reason, 'expired')
+  store.actions.dismissSessionNotice()
+  await store.actions.checkSession()
+  assert.equal(store.getSnapshot().sessionNotice, null)
+})
+
+test('session expiry timer clears private data and shows its notice', async () => {
+  const { store, client } = fixture()
+  client.session = async () => ({ wallet, chain_id: 11155111, expires_at: new Date(Date.now() + 100).toISOString() })
+  await store.actions.connect()
+  assert.equal(store.getSnapshot().authenticated, true)
+  await new Promise(resolve => setTimeout(resolve, 140))
+  assert.equal(store.getSnapshot().authenticated, false)
+  assert.equal(store.getSnapshot().sessionNotice.reason, 'expired')
+  assert.equal(store.getSnapshot().assets, null)
+  assert.deepEqual(store.getSnapshot().invoices, [])
+  store.stop()
+})
+
+for (const operation of ['create', 'approve', 'pay', 'withdraw']) {
+  test(`successful ${operation} clears its reference and recovery display immediately`, async () => {
+    const { store, memory } = fixture({ result: { attempt_id: 'attempt-1', operation, status: 'Success', invoice_id: '1', wallet_address: wallet } })
+    await store.actions.connect()
+    await store.actions.transact(operation, { items: [], total: '29.00' })
+    const { reference, unresolved, attempt } = store.getSnapshot()
+    assert.equal(reference, null)
+    assert.equal(memory.size, 0)
+    assert.equal(showRecovery(reference, unresolved, attempt), false)
+  })
+}
+
 function fixture(options = {}) {
   const calls = [], listeners = {}, memory = new Map()
   const ethereum = { on: (event, handler) => { listeners[event] = handler }, removeListener: event => { delete listeners[event] } }

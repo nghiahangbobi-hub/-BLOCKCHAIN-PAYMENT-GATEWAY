@@ -31,7 +31,6 @@ export default function InvoiceDetailPage({ route }) {
       <div className="marketplace-columns"><Card className="stack detail-content"><h2>Thông tin đơn hàng</h2>
         <MerchantInvoiceOrder orderId={orderId} invoice={observation} fallback={<>{payment.snapshot ? <Product items={payment.snapshot.items} /> : <p className="muted">Thông tin mặt hàng chưa sẵn sàng.</p>}<KeyValue label="Mã đơn trên hóa đơn" value={invoice.orderId} /></>} />
         <KeyValue label="Merchant" value={<Identifier value={invoice.merchant} />} /><KeyValue label="Customer thực trả" value={<Identifier value={invoice.customer} />} />
-        <Button variant="neutral" disabled={payment.busy} onClick={() => payment.readInvoice(invoice.id)}>Kiểm tra lại trạng thái</Button>
       </Card><Card className="stack invoice-financial"><h2>Thông tin tài chính</h2><KeyValue label="Giá gốc" value={`${invoice.original} MyUSD`} />
         <KeyValue label="Giảm giá khi thanh toán" value={invoice.discount === null ? 'Chưa có thanh toán' : `${invoice.discount} MyUSD`} />
         <KeyValue label="Thực thu" value={invoice.actualPaid === null ? 'Chưa có thanh toán' : `${invoice.actualPaid} MyUSD`} />

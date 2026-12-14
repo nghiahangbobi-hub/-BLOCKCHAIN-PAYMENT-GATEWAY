@@ -6,10 +6,12 @@ import { merchantSummary } from '../../marketplace/model/merchantSummary.js'
 import { usePayment } from '../../../app/providers/usePayment.js'
 import { Button, Card, Heading, KeyValue, Notice } from '../../../shared/ui/index.jsx'
 import AllowanceSettings from '../components/AllowanceSettings.jsx'
+import { useVisibleRefresh } from '../../../shared/lib/useVisibleRefresh.js'
 export default function AccountPage({ role }) {
   const payment = usePayment()
   const { authenticated, wallet, busy, assets, message, readAssets } = payment
   const merchant = role === 'merchant'
+  useVisibleRefresh(readAssets, authenticated && !!wallet, 15000)
   useEffect(() => {
     if (authenticated && wallet && !busy && !assets && !message) void readAssets()
   }, [authenticated, wallet, busy, assets, message, readAssets])
@@ -21,14 +23,13 @@ export default function AccountPage({ role }) {
     <Card className="stack"><h2>Thông tin ví & phiên đăng nhập</h2><KeyValue label="Ví kết nối" value={payment.wallet?.address} /><KeyValue label="Mạng" value={networkName} />{merchant && <KeyValue label="Gateway" value={manifest.contracts.PaymentGateway.address} />}
       {!payment.wallet ? <Button disabled={payment.busy} onClick={payment.connect}>Kết nối MetaMask</Button> : <div className="actions">
         {!payment.authenticated ? <Button disabled={payment.busy} onClick={payment.authenticate}>Ký đăng nhập</Button> : <Button className="button--danger" disabled={payment.busy} onClick={payment.logout}>Đăng xuất</Button>}
-        {merchant && <Button variant="neutral" disabled={payment.busy} onClick={payment.readAssets}>Đọc lại tài sản</Button>}
-        <Button variant="neutral" disabled={payment.busy} onClick={payment.checkSession}>Kiểm tra xác thực</Button>
         <Button variant="subtle" disabled={payment.busy} onClick={payment.clearLocalSession}>Ngắt kết nối giao diện</Button>
       </div>}
       {!payment.authenticated && <Notice title="Đăng nhập để sử dụng chức năng riêng tư">Kết nối MetaMask, sau đó ký thông điệp đăng nhập để xác nhận quyền sở hữu ví. Bước đăng nhập không phải giao dịch thanh toán.</Notice>}
       <p className="muted">Đổi ví trong MetaMask sẽ xóa dữ liệu riêng tư đang hiển thị. Ngắt kết nối giao diện không thu hồi phiên trên máy chủ.</p>
     </Card>
-    {merchant && payment.wallet && <Card className="stack account-settlement"><h2>Số dư chờ quyết toán</h2><p className="amount">{payment.authenticated && payment.merchantLoaded && payment.invoices.every(row => row.invoice) ? merchantSummary([], payment.invoices).withdrawable : '—'} MyUSD</p><p className="muted">Khoản thực thu nằm trong Gateway, chưa nằm trong ví Merchant.</p><div className="marketplace-actions"><Button variant="neutral" disabled={payment.busy || !payment.authenticated} onClick={payment.readMerchant}>Đồng bộ hóa đơn</Button><a className="button button--primary" href="#/merchant/invoices">Xem hóa đơn</a></div></Card>}
+    {payment.workflow && payment.workflowHidden && <Button variant="neutral" onClick={payment.showWorkflow}>Tiếp tục xử lý yêu cầu</Button>}
+    {merchant && payment.wallet && <Card className="stack account-settlement"><h2>Số dư chờ quyết toán</h2><p className="amount">{payment.authenticated && payment.merchantLoaded && payment.invoices.every(row => row.invoice) ? merchantSummary([], payment.invoices).withdrawable : '—'} MyUSD</p><p className="muted">Khoản thực thu nằm trong Gateway, chưa nằm trong ví Merchant.</p><a className="button button--primary" href="#/merchant/invoices">Xem hóa đơn</a></Card>}
     <nav className="marketplace-actions" aria-label={merchant ? 'Tiện ích người bán' : 'Tiện ích tài khoản'}>{merchant ? <><a className="button button--neutral" href="#/merchant/invoices">Hóa đơn của tôi</a><a className="button button--neutral" href="#/merchant/profile">Hồ sơ cửa hàng</a></> : <><a className="button button--neutral" href="#/customer/orders">Đơn hàng của tôi</a><a className="button button--neutral" href="#/customer/nft">NFT & VIP</a><a className="button button--neutral" href="#/customer/history">Lịch sử thanh toán</a></>}</nav>
   </div>
 }

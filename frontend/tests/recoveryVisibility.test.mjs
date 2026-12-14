@@ -10,3 +10,10 @@ test('completed older transactions do not look like the current checkout; unreso
   assert.equal(showRecovery({ attemptId: 'unknown-old' }, [], null, route), true)
   assert.equal(showRecovery(null, [{ status: 'Unknown' }], null, route), true)
 })
+
+test('a verified success suppresses its stale reference but preserves another unresolved transaction', () => {
+  const success = { attempt_id: 'done', status: 'Success', invoice_id: '2', operation: 'pay' }
+  assert.equal(showRecovery({ attemptId: 'done' }, [{ attempt_id: 'done' }], success), false)
+  assert.equal(showRecovery({ attemptId: 'other' }, [], success), true)
+  assert.equal(showRecovery(null, [{ attempt_id: 'other', status: 'Unknown' }], success), true)
+})

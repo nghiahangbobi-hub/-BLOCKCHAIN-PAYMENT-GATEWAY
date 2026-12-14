@@ -25,7 +25,6 @@ export default function CreateInvoicePage({ route }) {
   }
   return <>
     <Heading title={review ? 'Kiểm tra yêu cầu thanh toán' : 'Tạo yêu cầu thanh toán'} subtitle="Lập hóa đơn trước, sau đó gửi liên kết cho khách hàng thanh toán." />
-    {unresolved && <Notice title="Có giao dịch chưa rõ kết quả">Kiểm tra trạng thái giao dịch bên dưới trước khi tạo yêu cầu mới.</Notice>}
     <div className="two-columns">
       {review ? <Card className="stack"><h2>Nội dung hóa đơn</h2><KeyValue label="Order ID" value={data.orderId} /><KeyValue label="Ví người bán" value={payment.wallet?.address} /><Product items={data.items} />
         <details><summary>Mạng và hợp đồng thanh toán</summary><KeyValue label="Mạng" value={networkName} /><KeyValue label="Gateway" value={manifest.contracts.PaymentGateway.address} /></details>
